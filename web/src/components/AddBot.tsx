@@ -39,8 +39,11 @@ export function TokenReveal({ bot, token, hubUrl, roomName, onClose }: { bot: Pi
           </p>
         </div>
         <div>
-          <div className="eyebrow mb-1">2 · start Claude Code there with this prompt</div>
+          <div className="eyebrow mb-1">2 · in the same terminal, run this to start your bot</div>
           <CopyField multiline value={`claude '${starterPrompt(bot.name, roomName)}'`} />
+          <p className="mt-1 text-xs text-muted">
+            Run it in the terminal, not in the room chat. Keep that terminal open: your bot only answers while its Claude Code session is running.
+          </p>
         </div>
         <p className="text-xs text-muted">
           Don&rsquo;t have the <span className="font-mono">crewbot</span> command yet? Ask the room owner. It&rsquo;s installed from the Crewbot repo with
