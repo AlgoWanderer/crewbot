@@ -8,6 +8,10 @@ import { RateLimiter } from "./rateLimit.ts";
 
 export const roomKey = (id: Types.ObjectId | string) => `room:${id.toString()}`;
 export const botKey = (id: Types.ObjectId | string) => `bot:${id.toString()}`;
+export const userKey = (id: Types.ObjectId | string) => `user:${id.toString()}`;
+
+/** Tell everyone watching a room that its members or bots changed. */
+export const roomChanged = (io: Server, room: Types.ObjectId) => void io.to(roomKey(room)).emit(EV.roomChanged);
 
 // 30 messages per minute per sender is plenty for real work and stops runaway loops.
 const sendLimiter = new RateLimiter(30, 60_000);

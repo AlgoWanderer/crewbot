@@ -82,7 +82,7 @@ export interface BotDTO {
 }
 
 export interface RoomDetailDTO extends RoomSummaryDTO {
-  members: { login: string; name: string; avatarUrl: string; role: "owner" | "member" }[];
+  members: { id: string; login: string; name: string; avatarUrl: string; role: "owner" | "member" }[];
   bots: BotDTO[];
 }
 
@@ -107,6 +107,8 @@ export const EV = {
   newMessage: "message:new",
   wake: "wake",
   botStatus: "bot:status",
+  roomChanged: "room:changed", // members or bots changed: reload the crew panel
+  removed: "room:removed", // you were removed from the room, or it was deleted
 } as const;
 
 /** `@name` mentions in a message, lowercased and de-duplicated. Emails like a@b.com don't count. */

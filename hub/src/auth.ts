@@ -1,10 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { isValidName } from "@crewbot/shared";
+import type { Server } from "socket.io";
 import type { Config } from "./config.ts";
 import { User } from "./models.ts";
 import { cookieOptions, createSession, destroyAllSessions, destroySession, parseCookies, requireUser } from "./session.ts";
 import { RateLimiter } from "./rateLimit.ts";
+import { disconnectUser } from "./socket.ts";
 
 const OAUTH_COOKIE = "cb_oauth";
 const loginLimiter = new RateLimiter(300, 10 * 60_000);
@@ -20,7 +22,7 @@ function sameString(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function authRouter(cfg: Config) {
+export function authRouter(cfg: Config, io: Server) {
   const r = Router();
   const callbackUrl = new URL("/api/auth/github/callback", cfg.PUBLIC_URL).toString();
   const fail = (res: Response, code: string) => res.redirect(new URL(`/login?error=${code}`, cfg.PUBLIC_URL).toString());
@@ -135,6 +137,7 @@ export function authRouter(cfg: Config) {
   r.post("/auth/logout-all", requireUser, async (req, res) => {
     await destroyAllSessions(req.user!._id);
     await destroySession(req, res, cfg.isProd);
+    disconnectUser(io, req.user!._id);
     res.json({ ok: true });
   });
 

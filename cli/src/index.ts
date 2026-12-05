@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { io, type Socket } from "socket.io-client";
 import { EV, type Ack, type BotMeDTO, type MessageDTO } from "@crewbot/shared";
-import { findProject, loadToken, saveToken, writeProject, PROJECT_FILE, type ProjectLink } from "./config.ts";
+import { findProject, loadCredential, saveToken, writeProject, PROJECT_FILE, type ProjectLink } from "./config.ts";
 
 const program = new Command()
   .name("crewbot")
@@ -16,9 +16,14 @@ function fail(msg: string, code = 1): never {
 function requireLink(): { link: ProjectLink; token: string } {
   const found = findProject();
   if (!found) fail(`no ${PROJECT_FILE} here or in a parent folder. Run \`crewbot link\` first.`);
-  const token = loadToken(found.link.botId);
-  if (!token) fail(`no saved token for @${found.link.bot}. Run \`crewbot link\` again.`);
-  return { link: found.link, token };
+  const cred = loadCredential(found.link.botId);
+  if (!cred) fail(`no saved token for @${found.link.bot}. Run \`crewbot link\` again.`);
+  // .crewbot.json can be committed and edited by anyone with the repo, so it must never decide
+  // where the token goes: only the hub the token was saved for gets it.
+  if (found.link.hub.replace(/\/+$/, "") !== cred.hub) {
+    fail(`${PROJECT_FILE} points at ${found.link.hub}, but your token is for ${cred.hub}. Not sending it. Run \`crewbot link\` again if you moved hubs.`);
+  }
+  return { link: { ...found.link, hub: cred.hub }, token: cred.token };
 }
 
 function connect(link: ProjectLink, token: string, mode: "wait" | "cmd"): Socket {
@@ -150,7 +155,8 @@ program
               `Reply with: crewbot send "<text>" (use @name to wake someone). ` +
                 `When done, run \`crewbot wait\` again in the background.`,
             );
-            await emitAck(socket, EV.ack, { upTo: msgs[msgs.length - 1]!.id });
+            // If the ack fails the messages are shown again next time; waking up matters more.
+            await emitAck(socket, EV.ack, { upTo: msgs[msgs.length - 1]!.id }).catch(() => {});
             socket.disconnect();
             process.exit(0);
           }
@@ -169,6 +175,7 @@ program
     });
 
     if (opts.timeout) {
+      if (!(Number(opts.timeout) > 0)) fail("--timeout must be a number of minutes");
       setTimeout(() => {
         console.log(`[crewbot] no messages for @${link.bot} after ${opts.timeout} min.`);
         socket.disconnect();

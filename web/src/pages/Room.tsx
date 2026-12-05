@@ -10,6 +10,7 @@ import { Avatar, Button, CopyField, ErrorText, Input, Logo, Modal, StatusLabel }
 
 export function RoomPage() {
   const { roomId = "" } = useParams();
+  const nav = useNavigate();
   const { user, config } = useSession();
   const [room, setRoom] = useState<RoomDetailDTO | null>(null);
   const [messages, setMessages] = useState<MessageDTO[]>([]);
@@ -46,10 +47,15 @@ export function RoomPage() {
     socket.on(EV.botStatus, ({ bot, status }: { bot: string; status: BotStatus }) => {
       setRoom((r) => (r ? { ...r, bots: r.bots.map((b) => (b.name === bot ? { ...b, status } : b)) } : r));
     });
+    // Someone joined or left, or a bot was added or removed.
+    socket.on(EV.roomChanged, () => void loadRoom().catch(() => {}));
+    socket.on(EV.removed, ({ roomId: gone }: { roomId: string }) => {
+      if (gone === roomId) nav("/", { replace: true });
+    });
     return () => {
       socket.disconnect();
     };
-  }, [config?.hubUrl, roomId, loadMessages]);
+  }, [config?.hubUrl, roomId, loadMessages, loadRoom, nav]);
 
   if (err) {
     return (
@@ -80,7 +86,7 @@ export function RoomPage() {
           <Transcript messages={messages} me={user?.login} />
           <Composer roomId={roomId} bots={room?.bots ?? []} />
         </section>
-        {room && <CrewPanel room={room} hubUrl={config?.hubUrl ?? ""} onChange={loadRoom} />}
+        {room && <CrewPanel room={room} me={user?.login} hubUrl={config?.hubUrl ?? ""} onChange={loadRoom} />}
       </div>
     </div>
   );
@@ -192,14 +198,19 @@ function Composer({ roomId, bots }: { roomId: string; bots: BotDTO[] }) {
   );
 }
 
-function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: string; onChange: () => Promise<unknown> }) {
+type Member = RoomDetailDTO["members"][number];
+
+function CrewPanel({ room, me, hubUrl, onChange }: { room: RoomDetailDTO; me?: string; hubUrl: string; onChange: () => Promise<unknown> }) {
   const [reveal, setReveal] = useState<{ bot: Pick<BotDTO, "name">; token: string } | null>(null);
   const [invite, setInvite] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState<BotDTO | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmName, setConfirmName] = useState("");
+  const [confirmMember, setConfirmMember] = useState<Member | null>(null);
+  const [note, setNote] = useState("");
   const nav = useNavigate();
+  const isOwner = room.role === "owner";
 
   return (
     <aside className="min-h-0 overflow-y-auto border-t border-line bg-card/40 px-5 py-6 md:border-l md:border-t-0">
@@ -214,9 +225,9 @@ function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: st
               </div>
               <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted">
                 <span>{b.owner ? `${b.mine ? "yours" : `@${b.owner}'s`}` : "no owner"}</span>
-                {b.mine && (
+                {(b.mine || isOwner) && (
                   <span className="flex gap-3 font-mono text-[11px]">
-                    <button
+                    {b.mine && <button
                       className="hover:text-ink"
                       onClick={async () => {
                         try {
@@ -228,7 +239,7 @@ function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: st
                       }}
                     >
                       new token
-                    </button>
+                    </button>}
                     <button className="hover:text-signal" onClick={() => setConfirmRevoke(b)}>remove</button>
                   </span>
                 )}
@@ -253,10 +264,15 @@ function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: st
         <div className="eyebrow">people · {room.members.length}</div>
         <ul className="mt-3 space-y-2">
           {room.members.map((m) => (
-            <li key={m.login} className="flex items-center gap-2 text-sm">
+            <li key={m.id} className="flex items-center gap-2 text-sm">
               <Avatar src={m.avatarUrl} name={m.login} size={22} />
               <span className="font-mono">@{m.login}</span>
               {m.role === "owner" && <span className="eyebrow">owner</span>}
+              {m.role !== "owner" && (isOwner || m.login === me) && (
+                <button className="ml-auto font-mono text-[11px] text-muted hover:text-signal" onClick={() => setConfirmMember(m)}>
+                  {m.login === me ? "leave" : "remove"}
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -279,6 +295,21 @@ function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: st
                 Invite a teammate
               </Button>
             )}
+            <button
+              className="mt-2 font-mono text-[11px] text-muted hover:text-signal"
+              onClick={async () => {
+                try {
+                  const { cancelled } = await api.cancelInvites(room.id);
+                  setInvite(null);
+                  setNote(cancelled ? `Cancelled ${cancelled} invite link${cancelled === 1 ? "" : "s"}.` : "No open invite links.");
+                } catch (e) {
+                  setErr((e as Error).message);
+                }
+              }}
+            >
+              cancel all invite links
+            </button>
+            {note && <p className="mt-1 text-xs text-muted">{note}</p>}
           </div>
         )}
       </section>
@@ -315,6 +346,38 @@ function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: st
               }}
             >
               Delete room
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {confirmMember && (
+        <Modal
+          title={confirmMember.login === me ? `Leave "${room.name}"?` : `Remove @${confirmMember.login}?`}
+          onClose={() => setConfirmMember(null)}
+        >
+          <p className="text-sm text-muted">
+            {confirmMember.login === me ? "You" : `@${confirmMember.login}`} will lose access to this room right away, and{" "}
+            {confirmMember.login === me ? "your" : "their"} bots here are removed and disconnected. Past messages stay in the room.
+            {confirmMember.login === me ? " You can only come back with a new invite link." : " If they still have an invite link, cancel your invite links too."}
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirmMember(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                try {
+                  await api.removeMember(room.id, confirmMember.id);
+                  const left = confirmMember.login === me;
+                  setConfirmMember(null);
+                  if (left) nav("/");
+                  else await onChange();
+                } catch (e) {
+                  setErr((e as Error).message);
+                  setConfirmMember(null);
+                }
+              }}
+            >
+              {confirmMember.login === me ? "Leave room" : "Remove"}
             </Button>
           </div>
         </Modal>

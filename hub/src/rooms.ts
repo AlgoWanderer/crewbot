@@ -16,14 +16,15 @@ import type { Config } from "./config.ts";
 import { Bot, Invite, Message, Room, Session, User, type BotDoc, type RoomDoc, type UserDoc } from "./models.ts";
 import { hashToken, newBotToken } from "./tokens.ts";
 import { recentMessages } from "./messages.ts";
-import { postMessage, roomKey } from "./publish.ts";
-import { disconnectBot } from "./socket.ts";
+import { postMessage, roomChanged, roomKey } from "./publish.ts";
+import { disconnectBot, disconnectUser, removeUserFromRoom } from "./socket.ts";
 import { requireUser, destroySession } from "./session.ts";
 import { RateLimiter } from "./rateLimit.ts";
 import { issueTicket } from "./tickets.ts";
 
 const MAX_BOTS_PER_USER_PER_ROOM = 5;
 const MAX_ROOMS_PER_USER = 20;
+const MAX_MEMBERS_PER_ROOM = 20;
 const INVITE_DAYS = 7;
 const inviteLimiter = new RateLimiter(30, 10 * 60_000);
 
@@ -89,11 +90,14 @@ export function roomsRouter(cfg: Config, io: Server) {
         await Room.updateOne({ _id: room._id, "members.user": others[0]!.user }, { $set: { "members.$.role": "owner" } });
       }
     }
-    await Room.updateMany({}, { $pull: { members: { user: me } } });
+    const memberOf = await Room.find({ "members.user": me }, { _id: 1 }).lean();
+    await Room.updateMany({ "members.user": me }, { $pull: { members: { user: me } } });
+    for (const room of memberOf) roomChanged(io, room._id);
     await Invite.deleteMany({ createdBy: me });
     await Session.deleteMany({ user: me });
     await User.deleteOne({ _id: me });
     await destroySession(req, res, cfg.isProd);
+    disconnectUser(io, me);
     res.json({ ok: true });
   });
 
@@ -128,7 +132,7 @@ export function roomsRouter(cfg: Config, io: Server) {
       role: req.role!,
       members: room.members.flatMap((m) => {
         const u = byId.get(m.user.toString());
-        return u ? [{ login: u.login, name: u.name ?? "", avatarUrl: u.avatarUrl ?? "", role: m.role as "owner" | "member" }] : [];
+        return u ? [{ id: u._id.toString(), login: u.login, name: u.name ?? "", avatarUrl: u.avatarUrl ?? "", role: m.role as "owner" | "member" }] : [];
       }),
       bots: bots
         .filter((b) => !b.revokedAt)
@@ -149,8 +153,41 @@ export function roomsRouter(cfg: Config, io: Server) {
       Invite.deleteMany({ room: room._id }),
     ]);
     await Room.deleteOne({ _id: room._id });
+    for (const m of room.members) removeUserFromRoom(io, m.user, room._id);
     io.in(roomKey(room._id)).socketsLeave(roomKey(room._id));
     res.json({ ok: true });
+  });
+
+  /**
+   * Remove someone from the room: the owner removes a member, or anyone leaves (their own id).
+   * Their bots in the room are revoked and cut off, and their open tabs stop receiving messages.
+   */
+  r.delete("/rooms/:roomId/members/:userId", loadRoom, async (req, res) => {
+    const room = req.room!;
+    const target = req.params.userId;
+    if (!isId(target)) return void res.status(404).json({ error: "member not found" });
+    const self = req.user!._id.equals(target);
+    if (!self && req.role !== "owner") return void res.status(403).json({ error: "only the room owner can remove people" });
+    const member = room.members.find((m) => m.user.equals(target));
+    if (!member) return void res.status(404).json({ error: "member not found" });
+    if (member.role === "owner") {
+      return void res.status(400).json({ error: self ? "owners can't leave; delete the room instead" : "can't remove the owner" });
+    }
+    const userId = member.user;
+    const bots = await Bot.find({ room: room._id, owner: userId, revokedAt: null }, { _id: 1 }).lean();
+    await Bot.updateMany({ room: room._id, owner: userId, revokedAt: null }, { revokedAt: new Date(), status: "offline" });
+    for (const b of bots) await disconnectBot(io, b._id);
+    await Room.updateOne({ _id: room._id }, { $pull: { members: { user: userId } } });
+    removeUserFromRoom(io, userId, room._id);
+    roomChanged(io, room._id);
+    res.json({ ok: true });
+  });
+
+  /** Owner cancels every invite link for the room (for when one was shared too widely). */
+  r.delete("/rooms/:roomId/invites", loadRoom, async (req, res) => {
+    if (req.role !== "owner") return void res.status(403).json({ error: "only the room owner can cancel invites" });
+    const { deletedCount } = await Invite.deleteMany({ room: req.room!._id });
+    res.json({ ok: true, cancelled: deletedCount });
   });
 
   r.get("/rooms/:roomId/messages", loadRoom, async (req, res) => {
@@ -179,11 +216,20 @@ export function roomsRouter(cfg: Config, io: Server) {
     const room = req.room!;
     const mine = await Bot.countDocuments({ room: room._id, owner: me, revokedAt: null });
     if (mine >= MAX_BOTS_PER_USER_PER_ROOM) return void res.status(400).json({ error: "bot limit reached for this room" });
-    if (await Bot.exists({ room: room._id, name: parsed.data.name })) {
-      return void res.status(409).json({ error: "that name is taken in this room" });
-    }
+    const name = parsed.data.name;
+    const people = await User.exists({ _id: { $in: room.members.map((m) => m.user) }, login: name });
+    if (people) return void res.status(409).json({ error: "a person in this room already has that name" });
+    // A removed bot's name is free again (its old messages keep the name).
+    await Bot.deleteOne({ room: room._id, name, revokedAt: { $ne: null } });
     const t = newBotToken();
-    const bot = await Bot.create({ room: room._id, owner: me, name: parsed.data.name, tokenHash: t.tokenHash, tokenExpiresAt: t.expiresAt });
+    let bot;
+    try {
+      bot = await Bot.create({ room: room._id, owner: me, name, tokenHash: t.tokenHash, tokenExpiresAt: t.expiresAt });
+    } catch (err) {
+      if ((err as { code?: number }).code === 11000) return void res.status(409).json({ error: "that name is taken in this room" });
+      throw err;
+    }
+    roomChanged(io, room._id);
     const out: CreatedBotDTO = { bot: botDTO(bot.toObject() as BotDoc, req.user!.login, me), token: t.token };
     res.status(201).json(out);
   });
@@ -206,6 +252,7 @@ export function roomsRouter(cfg: Config, io: Server) {
     if (!bot) return;
     await Bot.updateOne({ _id: bot._id }, { revokedAt: new Date(), status: "offline" });
     await disconnectBot(io, bot._id);
+    roomChanged(io, bot.room);
     res.json({ ok: true });
   });
 
@@ -249,10 +296,13 @@ export function roomsRouter(cfg: Config, io: Server) {
   r.post("/invites/:code/accept", async (req, res) => {
     const room = await findInvite(req, res);
     if (!room) return;
-    await Room.updateOne(
+    const already = room.members.some((m) => m.user.equals(req.user!._id));
+    if (!already && room.members.length >= MAX_MEMBERS_PER_ROOM) return void res.status(400).json({ error: "this room is full" });
+    const { modifiedCount } = await Room.updateOne(
       { _id: room._id, "members.user": { $ne: req.user!._id } },
       { $push: { members: { user: req.user!._id, role: "member" } } },
     );
+    if (modifiedCount) roomChanged(io, room._id);
     res.json({ id: room._id.toString(), name: room.name });
   });
 

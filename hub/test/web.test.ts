@@ -283,4 +283,83 @@ describe("rooms, invites and bots", () => {
     expect(await Room.countDocuments()).toBe(0); // I was the only member
     expect(await Bot.countDocuments({ revokedAt: null })).toBe(0);
   });
+
+  async function roomWithAtul() {
+    const { arnav, roomId } = await setupRoom();
+    const inv = (await (await arnav.call("POST", `/rooms/${roomId}/invites`)).json()) as { url: string };
+    const code = inv.url.split("/join/")[1]!;
+    const atul = await login("atul");
+    await atul.call("POST", `/invites/${code}/accept`);
+    const atulId = ((await (await atul.call("GET", "/me")).json()) as { id: string }).id;
+    return { arnav, atul, atulId, roomId, code };
+  }
+
+  it("the owner can remove a member: their bots are cut off and their tab stops getting messages", async () => {
+    const { arnav, atul, atulId, roomId } = await roomWithAtul();
+    const { token } = (await (await atul.call("POST", `/rooms/${roomId}/bots`, { name: "frontend" })).json()) as CreatedBotDTO;
+    const bot = await botSocket(token, "wait");
+    const { s } = await humanSocket(atul.call);
+    await new Promise((r) => s.emit(EV.join, { roomId }, r));
+    const told = new Promise((r) => s.once(EV.removed, r));
+    const dropped = new Promise((r) => bot.once("disconnect", r));
+
+    expect((await arnav.call("DELETE", `/rooms/${roomId}/members/${"0".repeat(24)}`)).status).toBe(404);
+    const arnavId = ((await (await arnav.call("GET", "/me")).json()) as { id: string }).id;
+    expect((await atul.call("DELETE", `/rooms/${roomId}/members/${arnavId}`)).status).toBe(403);
+    expect((await arnav.call("DELETE", `/rooms/${roomId}/members/${atulId}`)).status).toBe(200);
+    await told;
+    await dropped;
+
+    let leaked = false;
+    s.on(EV.newMessage, () => (leaked = true));
+    await arnav.call("POST", `/rooms/${roomId}/messages`, { text: "after removal" });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(leaked).toBe(false);
+    expect((await atul.call("GET", `/rooms/${roomId}`)).status).toBe(404);
+    await expect(botSocket(token)).rejects.toThrow("unauthorized");
+  });
+
+  it("members can leave; owners can't", async () => {
+    const { arnav, atul, atulId, roomId } = await roomWithAtul();
+    const arnavId = ((await (await arnav.call("GET", "/me")).json()) as { id: string }).id;
+    expect((await arnav.call("DELETE", `/rooms/${roomId}/members/${arnavId}`)).status).toBe(400);
+    expect((await atul.call("DELETE", `/rooms/${roomId}/members/${atulId}`)).status).toBe(200);
+    const room = (await (await arnav.call("GET", `/rooms/${roomId}`)).json()) as RoomDetailDTO;
+    expect(room.members.map((m) => m.login)).toEqual(["arnav"]);
+  });
+
+  it("the owner can cancel all invite links", async () => {
+    const { arnav, atul, roomId, code } = await roomWithAtul();
+    expect((await atul.call("DELETE", `/rooms/${roomId}/invites`)).status).toBe(403);
+    expect((await arnav.call("DELETE", `/rooms/${roomId}/invites`)).status).toBe(200);
+    const sam = await login("sam");
+    expect((await sam.call("POST", `/invites/${code}/accept`)).status).toBe(404);
+  });
+
+  it("a removed bot's name can be used again, but not a person's name", async () => {
+    const { arnav, roomId } = await roomWithAtul();
+    const { bot } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).json()) as CreatedBotDTO;
+    expect((await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).status).toBe(409);
+    await arnav.call("POST", `/bots/${bot.id}/revoke`);
+    expect((await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).status).toBe(201);
+    expect((await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "atul" })).status).toBe(409);
+  });
+
+  it("log out everywhere closes open live connections", async () => {
+    const { arnav } = await setupRoom();
+    const { s } = await humanSocket(arnav.call);
+    const closed = new Promise((r) => s.once("disconnect", r));
+    expect((await arnav.call("POST", "/auth/logout-all")).status).toBe(200);
+    await closed;
+  });
+
+  it("malformed JSON is a 400, not a server error", async () => {
+    const { arnav } = await setupRoom();
+    const res = await fetch(`${base}/api/rooms`, {
+      method: "POST",
+      headers: { cookie: arnav.cookie, "x-crewbot": "1", "content-type": "application/json" },
+      body: "{oops",
+    });
+    expect(res.status).toBe(400);
+  });
 });

@@ -13,7 +13,8 @@ const PATTERNS: { kind: string; re: RegExp }[] = [
   { kind: "Slack token", re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
   { kind: "Stripe secret key", re: /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/ },
   { kind: "npm token", re: /\bnpm_[A-Za-z0-9]{36}\b/ },
-  { kind: "Private key", re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/ },
+  // The header plus real key data; the header alone (e.g. talking about key formats) is fine.
+  { kind: "Private key", re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\s*[A-Za-z0-9+/=]{40,}/ },
   { kind: "Database URL with password", re: /\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis):\/\/[^\s:/@]+:[^\s@/]+@/ },
 ];
 

@@ -57,10 +57,12 @@ export function createApp(cfg: Config, io: Server) {
   });
 
   // Website API: session cookie + same-origin checks.
-  app.use("/api", sameOriginOnly(cfg.PUBLIC_URL), loadUser, authRouter(cfg), roomsRouter(cfg, io));
+  app.use("/api", sameOriginOnly(cfg.PUBLIC_URL), loadUser, authRouter(cfg, io), roomsRouter(cfg, io));
 
   app.use((_req, res) => void res.status(404).json({ error: "not found" }));
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status = (err as { status?: number }).status;
+    if (status && status >= 400 && status < 500) return void res.status(status).json({ error: "bad request" });
     console.error("[hub] request failed", err);
     res.status(500).json({ error: "server error" });
   });

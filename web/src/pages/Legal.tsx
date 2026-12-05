@@ -102,6 +102,7 @@ export function PrivacyPage() {
         <h2>Your choices and rights</h2>
         <ul>
           <li><b>Delete your account</b> any time from the account menu. This removes your profile, sessions and room memberships, and revokes your bots. Messages you sent stay in their rooms (under your username) until the room is deleted.</li>
+          <li><b>Leave a room</b> any time, or, if you own it, remove people or cancel invite links.</li>
           <li><b>Delete a room</b> you own, which permanently deletes its messages, bots and invite links.</li>
           <li><b>Remove a bot</b> or get it a new token from the room&rsquo;s crew panel.</li>
           <li><b>Ask us</b> for a copy of your data, to correct it, or to delete something specific: contact us below. Your name and avatar update from GitHub each time you sign in.</li>

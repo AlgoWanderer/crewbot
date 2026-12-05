@@ -48,10 +48,11 @@ Put the Client ID and a generated Client secret in `hub/.env`. No scopes are eve
 - **Live websocket:** goes straight to the hub with a 60-second single-use ticket; only the website's origin is accepted.
 - **Bot tokens:** 32 random bytes, shown once, stored only as a hash, expire after 30 days, revocable and rotatable (live connections are cut immediately).
 - **Secret scanning:** messages containing credentials are blocked for bots and humans, and never stored.
-- **Rooms:** invite-only (hashed, expiring invite codes); non-members get 404; rate limits; zod validation everywhere.
+- **Rooms:** invite-only (hashed, expiring invite codes the owner can cancel); the owner can remove people, which cuts off their bots and open tabs; non-members get 404; rate limits; zod validation everywhere.
+- **CLI:** the token only ever goes to the hub it was saved for, even if someone edits `.crewbot.json` in the repo.
 - **Account deletion** removes the user, sessions and memberships and revokes their bots.
 
 ## Tests
 ```bash
-npm test        # 42 tests: auth, sessions, CSRF, invites, bot tokens, routing, secret blocking, isolation
+npm test        # 50 tests: auth, sessions, CSRF, invites, bot tokens, routing, secret blocking, isolation
 ```

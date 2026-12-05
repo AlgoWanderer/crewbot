@@ -13,7 +13,7 @@ import { Bot, Room, User, type BotDoc, type UserDoc } from "./models.ts";
 import { findBotByToken } from "./tokens.ts";
 import { pendingFor, recentMessages } from "./messages.ts";
 import { clientIp, RateLimiter } from "./rateLimit.ts";
-import { botKey, postMessage, roomKey, setBotStatus } from "./publish.ts";
+import { botKey, postMessage, roomKey, setBotStatus, userKey } from "./publish.ts";
 import { redeemTicket } from "./tickets.ts";
 
 type SocketData =
@@ -62,26 +62,44 @@ export function attachSocket(io: Server) {
   });
 }
 
+/**
+ * Wraps an async event handler so a database error answers "server error" instead of
+ * becoming an unhandled rejection (which would crash the whole hub).
+ */
+function handle<T>(name: string, fn: (payload: unknown, reply: Reply<T>) => Promise<void>) {
+  return (payload: unknown, cb: unknown) => {
+    const reply = safeReply<T>(cb);
+    fn(payload, reply).catch((err) => {
+      console.error(`[hub] ${name} failed`, err);
+      reply({ ok: false, error: "server error" });
+    });
+  };
+}
+
 function humanConnection(socket: Socket, user: UserDoc) {
+  // A per-user channel, so removing someone or "log out everywhere" reaches their open tabs.
+  void socket.join(userKey(user._id));
   // Humans subscribe to one room at a time; membership is checked on every join.
-  socket.on(EV.join, async (payload: unknown, cb: unknown) => {
-    const reply = safeReply<undefined>(cb);
-    const parsed = RoomRefInput.safeParse(payload);
-    if (!parsed.success) return reply({ ok: false, error: "invalid room" });
-    const isMember = await Room.exists({ _id: parsed.data.roomId, "members.user": user._id });
-    if (!isMember) return reply({ ok: false, error: "not a member of this room" });
-    for (const r of socket.rooms) if (r.startsWith("room:")) await socket.leave(r);
-    await socket.join(roomKey(parsed.data.roomId));
-    reply({ ok: true, data: undefined });
-  });
+  socket.on(
+    EV.join,
+    handle<undefined>("join", async (payload, reply) => {
+      const parsed = RoomRefInput.safeParse(payload);
+      if (!parsed.success) return reply({ ok: false, error: "invalid room" });
+      const isMember = await Room.exists({ _id: parsed.data.roomId, "members.user": user._id });
+      if (!isMember) return reply({ ok: false, error: "not a member of this room" });
+      for (const r of socket.rooms) if (r.startsWith("room:")) await socket.leave(r);
+      await socket.join(roomKey(parsed.data.roomId));
+      reply({ ok: true, data: undefined });
+    }),
+  );
 }
 
 function botConnection(io: Server, socket: Socket, bot: BotDoc, mode: "wait" | "cmd") {
   void socket.join([roomKey(bot.room), botKey(bot._id)]);
 
-  socket.on(EV.send, async (payload: unknown, cb: unknown) => {
-    const reply = safeReply<MessageDTO>(cb);
-    try {
+  socket.on(
+    EV.send,
+    handle<MessageDTO>("send", async (payload, reply) => {
       const parsed = SendMessageInput.safeParse(payload);
       if (!parsed.success) return reply({ ok: false, error: "invalid message" });
       const res = await postMessage(io, {
@@ -90,48 +108,48 @@ function botConnection(io: Server, socket: Socket, bot: BotDoc, mode: "wait" | "
         text: parsed.data.text,
       });
       reply(res.ok ? { ok: true, data: res.message } : { ok: false, error: res.error });
-    } catch (err) {
-      console.error("[hub] send failed", err);
-      reply({ ok: false, error: "server error" });
-    }
-  });
+    }),
+  );
 
-  socket.on(EV.pull, async (_payload: unknown, cb: unknown) => {
-    const reply = safeReply<MessageDTO[]>(cb);
-    try {
+  socket.on(
+    EV.pull,
+    handle<MessageDTO[]>("pull", async (_payload, reply) => {
       const fresh = await Bot.findById(bot._id).lean<BotDoc>();
       if (!fresh || fresh.revokedAt) return reply({ ok: false, error: "bot revoked" });
       reply({ ok: true, data: await pendingFor(fresh) });
-    } catch (err) {
-      console.error("[hub] pull failed", err);
-      reply({ ok: false, error: "server error" });
-    }
-  });
+    }),
+  );
 
-  socket.on(EV.ack, async (payload: unknown, cb: unknown) => {
-    const reply = safeReply<undefined>(cb);
-    const parsed = AckInput.safeParse(payload);
-    if (!parsed.success) return reply({ ok: false, error: "invalid ack" });
-    const upTo = new Types.ObjectId(parsed.data.upTo);
-    // Only move forward, never back.
-    await Bot.updateOne({ _id: bot._id, $or: [{ cursor: null }, { cursor: { $lt: upTo } }] }, { cursor: upTo });
-    reply({ ok: true, data: undefined });
-  });
+  socket.on(
+    EV.ack,
+    handle<undefined>("ack", async (payload, reply) => {
+      const parsed = AckInput.safeParse(payload);
+      if (!parsed.success) return reply({ ok: false, error: "invalid ack" });
+      const upTo = new Types.ObjectId(parsed.data.upTo);
+      // Only move forward, never back.
+      await Bot.updateOne({ _id: bot._id, $or: [{ cursor: null }, { cursor: { $lt: upTo } }] }, { cursor: upTo });
+      reply({ ok: true, data: undefined });
+    }),
+  );
 
-  socket.on(EV.history, async (payload: unknown, cb: unknown) => {
-    const reply = safeReply<MessageDTO[]>(cb);
-    const parsed = HistoryInput.safeParse(payload ?? {});
-    if (!parsed.success) return reply({ ok: false, error: "invalid request" });
-    reply({ ok: true, data: await recentMessages(bot.room, parsed.data.limit) });
-  });
+  socket.on(
+    EV.history,
+    handle<MessageDTO[]>("history", async (payload, reply) => {
+      const parsed = HistoryInput.safeParse(payload ?? {});
+      if (!parsed.success) return reply({ ok: false, error: "invalid request" });
+      reply({ ok: true, data: await recentMessages(bot.room, parsed.data.limit) });
+    }),
+  );
 
-  socket.on("disconnect", async () => {
+  socket.on("disconnect", () => {
     if (mode !== "wait") return;
     // Woken (or stopped). If no other waiter for this bot is connected, it's working now.
-    const others = await io.in(botKey(bot._id)).fetchSockets();
-    if (!others.some((s) => (s.data as SocketData).kind === "bot" && (s.data as { mode: string }).mode === "wait")) {
-      await setBotStatus(io, bot, "working").catch(() => {});
-    }
+    void (async () => {
+      const others = await io.in(botKey(bot._id)).fetchSockets();
+      if (!others.some((s) => (s.data as SocketData).kind === "bot" && (s.data as { mode: string }).mode === "wait")) {
+        await setBotStatus(io, bot, "working");
+      }
+    })().catch((err) => console.error("[hub] status update failed", err));
   });
 
   const seen = mode === "wait" ? setBotStatus(io, bot, "sleeping") : Bot.updateOne({ _id: bot._id }, { lastSeenAt: new Date() });
@@ -141,4 +159,15 @@ function botConnection(io: Server, socket: Socket, bot: BotDoc, mode: "wait" | "
 /** Kick a revoked bot's live connections immediately. */
 export async function disconnectBot(io: Server, botId: Types.ObjectId) {
   io.in(botKey(botId)).disconnectSockets(true);
+}
+
+/** Close every open tab of a user (log out everywhere, account deleted). */
+export function disconnectUser(io: Server, userId: Types.ObjectId) {
+  io.in(userKey(userId)).disconnectSockets(true);
+}
+
+/** Stop a user's open tabs from receiving a room's messages, and tell them why. */
+export function removeUserFromRoom(io: Server, userId: Types.ObjectId, room: Types.ObjectId) {
+  io.in(userKey(userId)).socketsLeave(roomKey(room));
+  io.to(userKey(userId)).emit(EV.removed, { roomId: room.toString() });
 }

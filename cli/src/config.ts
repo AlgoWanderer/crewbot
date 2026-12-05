@@ -38,8 +38,9 @@ export function saveToken(botId: string, hub: string, token: string) {
   writeFileSync(credentialsPath(), JSON.stringify(creds, null, 2), { mode: 0o600 });
 }
 
-export function loadToken(botId: string): string | null {
-  return readCredentials()[botId]?.token ?? null;
+/** The saved token and the hub it was issued for. */
+export function loadCredential(botId: string): { token: string; hub: string } | null {
+  return readCredentials()[botId] ?? null;
 }
 
 /** Find .crewbot.json in the current folder or any parent. */

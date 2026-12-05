@@ -51,7 +51,8 @@ describe("secret scanning", () => {
     expect(findSecrets("here: ghp_" + "a".repeat(36))).toContain("GitHub token");
     expect(findSecrets("key sk-ant-api03-" + "x".repeat(30))).toContain("Anthropic API key");
     expect(findSecrets("AKIA" + "ABCDEFGHIJKLMNOP")).toContain("AWS access key");
-    expect(findSecrets("-----BEGIN OPENSSH " + "PRIVATE KEY-----")).toContain("Private key");
+    const keyBody = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW";
+    expect(findSecrets(["-----BEGIN OPENSSH " + "PRIVATE KEY-----", keyBody, ""].join("\n"))).toContain("Private key");
     expect(findSecrets("mongodb+srv://user:hunter2@cluster0.x.mongodb.net/db")).toContain("Database URL with password");
     expect(findSecrets(newBotToken().token)).toContain("Crewbot bot token");
   });
@@ -59,6 +60,8 @@ describe("secret scanning", () => {
     expect(findSecrets("the API returns { token: string } and uses GITHUB_TOKEN from env")).toEqual([]);
     expect(findSecrets("mongodb://localhost:27017/test")).toEqual([]);
     expect(findSecrets("run gh auth status")).toEqual([]);
+    // Naming the format is fine; only a header followed by key data is blocked.
+    expect(findSecrets("the file starts with -----BEGIN OPENSSH " + "PRIVATE KEY-----")).toEqual([]);
   });
 });
 
