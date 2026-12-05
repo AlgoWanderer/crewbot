@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { io, type Socket } from "socket.io-client";
-import { EV, type Ack, type BotMeDTO, type MessageDTO } from "@crewbot/shared";
+import { EV, terminalSafe, type Ack, type BotMeDTO, type MessageDTO } from "@crewbot/shared";
 import { findProject, loadCredential, saveToken, writeProject, PROJECT_FILE, type ProjectLink } from "./config.ts";
 
 const program = new Command()
@@ -65,7 +65,7 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-di
 function printMessages(msgs: MessageDTO[]) {
   for (const m of msgs) {
     console.log(`--- @${m.from.name} (${m.from.kind}) · ${time(m.createdAt)}`);
-    console.log(m.text);
+    console.log(terminalSafe(m.text));
   }
   if (msgs.length) console.log("---");
 }

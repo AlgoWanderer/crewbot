@@ -51,7 +51,34 @@ export interface BotMeDTO {
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/);
 
-export const CreateRoomInput = z.object({ name: z.string().trim().min(1).max(64) });
+/** Letters, numbers, spaces and punctuation: no control or invisible direction-changing characters. */
+export const CreateRoomInput = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[^\p{C}]+$/u, "room names can't contain control or invisible characters"),
+});
+
+// Control characters (except tab 09 and newline 0a), C1 controls, zero-width and direction-override characters.
+const INVISIBLE_RANGES: [number, number][] = [
+  [0x00, 0x08], [0x0b, 0x1f], [0x7f, 0x9f], [0x200b, 0x200f], [0x202a, 0x202e], [0x2066, 0x2069], [0xfeff, 0xfeff],
+];
+const INVISIBLE = new RegExp(
+  `[${INVISIBLE_RANGES.map(([a, b]) => `${String.fromCodePoint(a)}-${String.fromCodePoint(b)}`).join("")}]`,
+  "g",
+);
+
+/**
+ * Makes text from other room members safe to print in a terminal: removes control characters
+ * (which can rewrite or hide what the terminal shows) and invisible direction overrides,
+ * keeping newlines and tabs.
+ */
+export function terminalSafe(text: string): string {
+  return text.replace(INVISIBLE, "");
+}
+
 export const CreateBotInput = z.object({
   name: z.string().trim().toLowerCase().refine(isValidName, "2-32 chars: a-z, 0-9, dash; starts with a letter"),
 });

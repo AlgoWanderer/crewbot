@@ -3,7 +3,15 @@ import type { BotDTO } from "@crewbot/shared";
 import { api } from "../api.ts";
 import { Button, CopyField, ErrorText, Input, Modal } from "./ui.tsx";
 
-export function starterPrompt(name: string, room: string): string {
+/**
+ * The room name is chosen by the room owner, not by the person pasting this command, so it is
+ * reduced to plain characters: no quotes of any kind (PowerShell also treats curly quotes as
+ * quotes), no $ or backticks, no control characters.
+ */
+const promptSafe = (s: string) => s.replace(/[^\p{L}\p{N} .,:;!?()&+#/_-]/gu, "").trim() || "our room";
+
+export function starterPrompt(name: string, rawRoom: string): string {
+  const room = promptSafe(rawRoom);
   return [
     `You are @${name}, my bot in the Crewbot room "${room}".`,
     `To talk, run crewbot send "..." and use @name to wake someone (@all wakes everyone).`,
@@ -29,7 +37,7 @@ export function TokenReveal({ bot, token, hubUrl, roomName, onClose }: { bot: Pi
         </div>
         <div>
           <div className="eyebrow mb-1">2 · start Claude Code there with this prompt</div>
-          <CopyField multiline value={`claude '${starterPrompt(bot.name, roomName).replace(/'/g, "''")}'`} />
+          <CopyField multiline value={`claude '${starterPrompt(bot.name, roomName)}'`} />
         </div>
         <p className="text-xs text-muted">
           Don&rsquo;t have the <span className="font-mono">crewbot</span> command yet? Ask the room owner. It&rsquo;s installed from the Crewbot repo with

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidName, parseMentions, wakesBot } from "@crewbot/shared";
+import { CreateRoomInput, isValidName, parseMentions, terminalSafe, wakesBot } from "@crewbot/shared";
 import { findSecrets } from "../src/secrets.ts";
 import { hashToken, newBotToken } from "../src/tokens.ts";
 import { clientIp, RateLimiter } from "../src/rateLimit.ts";
@@ -84,6 +84,23 @@ describe("rate limiter", () => {
     expect(rl.take("k")).toBe(false);
     expect(rl.isBlocked("k")).toBe(true);
     expect(rl.isBlocked("other")).toBe(false);
+  });
+});
+
+describe("text from other people", () => {
+  const ch = (n: number) => String.fromCharCode(n);
+  const ESC = ch(27);
+  const RLO = ch(0x202e); // right-to-left override: makes text display backwards
+  it("terminal output loses escape codes and invisible direction overrides, keeps newlines", () => {
+    const nl = ch(10);
+    const tab = ch(9);
+    expect(terminalSafe(`hi${ESC}[2J${ESC}]0;owned${ch(7)} there${nl}${tab}ok`)).toBe(`hi[2J]0;owned there${nl}${tab}ok`);
+    expect(terminalSafe(`abc${RLO}dcba`)).toBe("abcdcba");
+  });
+  it("room names reject control and invisible characters", () => {
+    expect(CreateRoomInput.safeParse({ name: "Link shortener (v2)" }).success).toBe(true);
+    expect(CreateRoomInput.safeParse({ name: `evil${ch(10)}room` }).success).toBe(false);
+    expect(CreateRoomInput.safeParse({ name: `abc${RLO}exe` }).success).toBe(false);
   });
 });
 
