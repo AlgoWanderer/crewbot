@@ -1,17 +1,22 @@
 import { createServer, type Server as HttpServer } from "node:http";
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
 import mongoose from "mongoose";
 import { Server } from "socket.io";
 import type { BotMeDTO } from "@crewbot/shared";
+import type { Config } from "./config.ts";
 import { Room } from "./models.ts";
 import { findBotByToken } from "./tokens.ts";
 import { attachSocket } from "./socket.ts";
 import { RateLimiter } from "./rateLimit.ts";
+import { loadUser, sameOriginOnly } from "./session.ts";
+import { authRouter } from "./auth.ts";
+import { roomsRouter } from "./rooms.ts";
 
 const httpAuthFail = new RateLimiter(20, 60_000);
+const apiLimiter = new RateLimiter(300, 60_000);
 
-export function createApp() {
+export function createApp(cfg: Config, io: Server) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1); // Render sits behind one proxy
@@ -22,7 +27,13 @@ export function createApp() {
     res.json({ ok: true, db: mongoose.connection.readyState === 1 });
   });
 
-  /** Who am I? Used by `crewbot link` to check a token. */
+  app.use("/api", (req, res, next) => {
+    if (!apiLimiter.take(req.ip ?? "?")) return void res.status(429).json({ error: "too many requests" });
+    res.set("cache-control", "no-store");
+    next();
+  });
+
+  /** Who am I? Used by `crewbot link` to check a bot token. */
   app.get("/api/bot/me", async (req, res) => {
     const ip = req.ip ?? "unknown";
     if (httpAuthFail.isBlocked(ip)) return void res.status(429).json({ error: "too many failed attempts" });
@@ -42,30 +53,44 @@ export function createApp() {
     res.json(body);
   });
 
+  // Website API: session cookie + same-origin checks.
+  app.use("/api", sameOriginOnly(cfg.PUBLIC_URL), loadUser, authRouter(cfg), roomsRouter(cfg, io));
+
   app.use((_req, res) => void res.status(404).json({ error: "not found" }));
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error("[hub] request failed", err);
+    res.status(500).json({ error: "server error" });
+  });
   return app;
 }
 
-export async function startHub(opts: { mongoUri: string; port: number }): Promise<{
+export async function startHub(cfg: Config): Promise<{
   http: HttpServer;
   io: Server;
   port: number;
   close: () => Promise<void>;
 }> {
-  await mongoose.connect(opts.mongoUri);
+  await mongoose.connect(cfg.MONGODB_URI);
   await mongoose.connection.syncIndexes();
 
-  const http = createServer(createApp());
+  const http = createServer();
   const io = new Server(http, {
-    // Browsers come through the same origin (Vercel rewrite), so no CORS is opened here.
-    cors: { origin: false },
+    // Browsers connect straight to the hub (Vercel can't proxy websockets): only our website may.
+    cors: { origin: new URL(cfg.PUBLIC_URL).origin, credentials: false },
+    transports: ["websocket"],
     maxHttpBufferSize: 100_000,
+    // Bots (CLI) send no Origin; browsers always do, and it must be our website.
+    allowRequest: (req, cb) => {
+      const origin = req.headers.origin;
+      cb(null, !origin || origin === new URL(cfg.PUBLIC_URL).origin);
+    },
   });
+  http.on("request", createApp(cfg, io));
   attachSocket(io);
 
-  await new Promise<void>((resolve) => http.listen(opts.port, resolve));
+  await new Promise<void>((resolve) => http.listen(cfg.PORT, resolve));
   const addr = http.address();
-  const port = typeof addr === "object" && addr ? addr.port : opts.port;
+  const port = typeof addr === "object" && addr ? addr.port : cfg.PORT;
 
   return {
     http,

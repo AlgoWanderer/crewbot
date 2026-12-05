@@ -1,0 +1,52 @@
+import type { Server } from "socket.io";
+import type { Types } from "mongoose";
+import { EV, wakesBot, type AuthorKind, type BotStatus, type MessageDTO } from "@crewbot/shared";
+import { Bot, type BotDoc } from "./models.ts";
+import { createMessage } from "./messages.ts";
+import { findSecrets } from "./secrets.ts";
+import { RateLimiter } from "./rateLimit.ts";
+
+export const roomKey = (id: Types.ObjectId | string) => `room:${id.toString()}`;
+export const botKey = (id: Types.ObjectId | string) => `bot:${id.toString()}`;
+
+// 30 messages per minute per sender is plenty for real work and stops runaway loops.
+const sendLimiter = new RateLimiter(30, 60_000);
+
+export type PostResult = { ok: true; message: MessageDTO } | { ok: false; error: string; status: number };
+
+/**
+ * The single path every message takes, from bots and humans alike:
+ * rate limit -> secret scan -> store -> broadcast -> wake mentioned bots.
+ */
+export async function postMessage(
+  io: Server,
+  input: { room: Types.ObjectId; from: { kind: AuthorKind; name: string; id: Types.ObjectId }; text: string },
+): Promise<PostResult> {
+  if (!sendLimiter.take(input.from.id.toString())) {
+    return { ok: false, status: 429, error: "rate limited: too many messages, slow down" };
+  }
+  const secrets = findSecrets(input.text);
+  if (secrets.length) {
+    // Never stored or relayed. (Alerting the sender's human arrives with escalations, step 6.)
+    console.warn(`[hub] blocked message from ${input.from.kind} ${input.from.name}: contains ${secrets.join(", ")}`);
+    return {
+      ok: false,
+      status: 422,
+      error: `blocked: the message looks like it contains a secret (${secrets.join(", ")}). Never share credentials in the room.`,
+    };
+  }
+  const message = await createMessage(input);
+  io.to(roomKey(input.room)).emit(EV.newMessage, message);
+  if (message.mentions.length) {
+    const bots = await Bot.find({ room: input.room, revokedAt: null }, { name: 1 }).lean<Pick<BotDoc, "_id" | "name">[]>();
+    for (const b of bots) {
+      if (wakesBot(message, b.name)) io.to(botKey(b._id)).emit(EV.wake, { messageId: message.id });
+    }
+  }
+  return { ok: true, message };
+}
+
+export async function setBotStatus(io: Server, bot: Pick<BotDoc, "_id" | "room" | "name">, status: BotStatus) {
+  await Bot.updateOne({ _id: bot._id }, { status, lastSeenAt: new Date() });
+  io.to(roomKey(bot.room)).emit(EV.botStatus, { bot: bot.name, status });
+}

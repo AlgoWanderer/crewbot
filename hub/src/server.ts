@@ -1,20 +1,14 @@
-import { z } from "zod";
+import { existsSync } from "node:fs";
+import { loadConfig } from "./config.ts";
 import { startHub } from "./app.ts";
 
-const env = z
-  .object({
-    PORT: z.coerce.number().int().default(4000),
-    MONGODB_URI: z.string().default("mongodb://127.0.0.1:27018/crewbot"),
-    NODE_ENV: z.string().default("development"),
-  })
-  .parse(process.env);
-
-if (env.NODE_ENV === "production" && env.MONGODB_URI.includes("127.0.0.1")) {
-  throw new Error("MONGODB_URI must be set in production");
-}
-
-const hub = await startHub({ mongoUri: env.MONGODB_URI, port: env.PORT });
-console.log(`[hub] listening on http://localhost:${hub.port}`);
+// Local secrets live in hub/.env (gitignored). In production they come from Render env vars.
+if (existsSync(".env")) process.loadEnvFile(".env");
+const cfg = loadConfig();
+const hub = await startHub(cfg);
+console.log(`[hub] listening on http://localhost:${hub.port}  (website: ${cfg.PUBLIC_URL})`);
+if (!cfg.githubEnabled) console.log("[hub] GitHub login is not configured (set GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET)");
+if (cfg.devLogin) console.log("[hub] DEV_LOGIN is on: /api/auth/dev-login works from this machine only");
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {

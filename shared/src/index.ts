@@ -47,6 +47,51 @@ export interface BotMeDTO {
   room: { id: string; name: string };
 }
 
+// ---------- Website (humans) ----------
+
+const objectId = z.string().regex(/^[a-f0-9]{24}$/);
+
+export const CreateRoomInput = z.object({ name: z.string().trim().min(1).max(64) });
+export const CreateBotInput = z.object({
+  name: z.string().trim().toLowerCase().refine(isValidName, "2-32 chars: a-z, 0-9, dash; starts with a letter"),
+});
+export const RoomRefInput = z.object({ roomId: objectId });
+export const HumanSendInput = z.object({ roomId: objectId, text: SendMessageInput.shape.text });
+
+export interface UserDTO {
+  id: string;
+  login: string;
+  name: string;
+  avatarUrl: string;
+}
+
+export interface RoomSummaryDTO {
+  id: string;
+  name: string;
+  role: "owner" | "member";
+}
+
+export interface BotDTO {
+  id: string;
+  name: string;
+  owner: string | null; // owner's login
+  status: BotStatus;
+  lastSeenAt: string | null;
+  mine: boolean;
+  revoked: boolean;
+}
+
+export interface RoomDetailDTO extends RoomSummaryDTO {
+  members: { login: string; name: string; avatarUrl: string; role: "owner" | "member" }[];
+  bots: BotDTO[];
+}
+
+/** Returned once when a bot is created: the token is never shown again. */
+export interface CreatedBotDTO {
+  bot: BotDTO;
+  token: string;
+}
+
 /** Result shape for every socket ack. */
 export type Ack<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -57,6 +102,7 @@ export const EV = {
   pull: "inbox:pull",
   ack: "inbox:ack",
   history: "room:history",
+  join: "room:join", // humans: subscribe to a room they belong to
   // hub -> client
   newMessage: "message:new",
   wake: "wake",

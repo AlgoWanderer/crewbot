@@ -3,6 +3,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import { io as ioClient, type Socket } from "socket.io-client";
 import { EV, type Ack, type MessageDTO } from "@crewbot/shared";
 import { startHub } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
 import { Bot, Message, Room } from "../src/models.ts";
 import { newBotToken } from "../src/tokens.ts";
 
@@ -13,7 +14,7 @@ const sockets: Socket[] = [];
 
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
-  hub = await startHub({ mongoUri: mongo.getUri("crewbot-test"), port: 0 });
+  hub = await startHub(loadConfig({ MONGODB_URI: mongo.getUri("crewbot-test"), PORT: "0" }));
   url = `http://127.0.0.1:${hub.port}`;
 }, 120_000);
 

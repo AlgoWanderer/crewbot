@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+/*
+ * Crewbot look: a quiet workroom. Warm paper, ink, hairlines, one signal colour.
+ * Bots and handles are set in mono, like a transcript. Dark mode follows the OS.
+ */
+:root {
+  --paper: #f3f0e8;
+  --card: #fbfaf6;
+  --ink: #17171b;
+  --muted: #6b6a66;
+  --line: #dad5c9;
+  --signal: #d4470f;
+  --signal-soft: #f6dfd2;
+  --sleep: #5f7489;
+  --sleep-soft: #e1e7ec;
+  --ok: #2f7d4f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #131315;
+    --card: #1b1b1e;
+    --ink: #ece9e1;
+    --muted: #9a978f;
+    --line: #2e2d2b;
+    --signal: #f06a34;
+    --signal-soft: #3a2318;
+    --sleep: #8ea3b8;
+    --sleep-soft: #1f262d;
+    --ok: #5fb383;
+  }
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-signal: var(--signal);
+  --color-signal-soft: var(--signal-soft);
+  --color-sleep: var(--sleep);
+  --color-sleep-soft: var(--sleep-soft);
+  --color-ok: var(--ok);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--signal-soft);
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+/* A label in small caps-style mono, used for section headers and tags. */
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@keyframes working {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--signal) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--signal) 0%, transparent);
+  }
+}
+.dot-working {
+  animation: working 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-working {
+    animation: none;
+  }
+}

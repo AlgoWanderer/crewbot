@@ -1,0 +1,267 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { io as ioClient, type Socket } from "socket.io-client";
+import { EV, type CreatedBotDTO, type MessageDTO, type RoomDetailDTO } from "@crewbot/shared";
+import { startHub } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import { Bot, Invite, Message, Room, Session, User } from "../src/models.ts";
+
+let mongo: MongoMemoryServer;
+let hub: Awaited<ReturnType<typeof startHub>>;
+let base: string;
+const ORIGIN = "http://localhost:5173";
+const sockets: Socket[] = [];
+
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create();
+  hub = await startHub(
+    loadConfig({ MONGODB_URI: mongo.getUri("crewbot-web"), PORT: "0", PUBLIC_URL: ORIGIN, DEV_LOGIN: "1" }),
+  );
+  base = `http://127.0.0.1:${hub.port}`;
+});
+
+afterAll(async () => {
+  for (const s of sockets) s.disconnect();
+  await hub?.close();
+  await mongo?.stop();
+});
+
+beforeEach(async () => {
+  for (const s of sockets.splice(0)) s.disconnect();
+  await Promise.all([User, Session, Room, Invite, Bot, Message].map((m) => (m as typeof User).deleteMany({})));
+});
+
+/** A logged-in browser: keeps the session cookie and sends our CSRF header. */
+async function login(name: string) {
+  const res = await fetch(`${base}/api/auth/dev-login?login=${name}`, { redirect: "manual" });
+  expect(res.status).toBe(302);
+  const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+  expect(res.headers.get("set-cookie")).toMatch(/HttpOnly/i);
+  const call = (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) =>
+    fetch(`${base}/api${path}`, {
+      method,
+      headers: { cookie, origin: ORIGIN, "x-crewbot": "1", "content-type": "application/json", ...extra },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  return { cookie, call };
+}
+
+function botSocket(token: string, mode: "wait" | "cmd" = "cmd"): Promise<Socket> {
+  const s = ioClient(base, { auth: { token, mode }, transports: ["websocket"], reconnection: false });
+  sockets.push(s);
+  return new Promise((resolve, reject) => {
+    s.once("connect", () => resolve(s));
+    s.once("connect_error", reject);
+  });
+}
+
+async function setupRoom() {
+  const arnav = await login("arnav");
+  const room = (await (await arnav.call("POST", "/rooms", { name: "BIT HUB" })).json()) as { id: string };
+  return { arnav, roomId: room.id };
+}
+
+describe("login and sessions", () => {
+  it("API needs a session", async () => {
+    const res = await fetch(`${base}/api/rooms`);
+    expect(res.status).toBe(401);
+  });
+
+  it("stores only a hash of the session id, never the cookie value", async () => {
+    const { cookie } = await login("arnav");
+    const value = cookie.split("=")[1]!;
+    const raw = JSON.stringify(await Session.find().lean());
+    expect(raw).not.toContain(value);
+  });
+
+  it("logout kills the session", async () => {
+    const a = await login("arnav");
+    expect((await a.call("GET", "/me")).status).toBe(200);
+    await a.call("POST", "/auth/logout");
+    expect((await a.call("GET", "/me")).status).toBe(401);
+  });
+
+  it("OAuth callback rejects a missing or wrong state", async () => {
+    const res = await fetch(`${base}/api/auth/github/callback?code=x&state=y`, { redirect: "manual" });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toMatch(/\/login\?error=/);
+    const res2 = await fetch(`${base}/api/auth/github/callback?code=x&state=y`, {
+      redirect: "manual",
+      headers: { cookie: `cb_oauth=${encodeURIComponent(JSON.stringify({ state: "other", verifier: "v", next: "/" }))}` },
+    });
+    expect(res2.headers.get("location")).toMatch(/error=bad_state/);
+  });
+
+  it("dev login rejects bad names and open redirects", async () => {
+    expect((await fetch(`${base}/api/auth/dev-login?login=Bad%20Name`, { redirect: "manual" })).status).toBe(400);
+    const res = await fetch(`${base}/api/auth/dev-login?login=arnav&next=//evil.com`, { redirect: "manual" });
+    expect(res.headers.get("location")).toBe(`${ORIGIN}/`);
+  });
+
+  it("dev login does not exist when DEV_LOGIN is off", async () => {
+    const cfg = loadConfig({ MONGODB_URI: "x", DEV_LOGIN: "0" });
+    expect(cfg.devLogin).toBe(false);
+    expect(loadConfig({ MONGODB_URI: "x", DEV_LOGIN: "1", NODE_ENV: "development" }).devLogin).toBe(true);
+    expect(() => loadConfig({ NODE_ENV: "production", DEV_LOGIN: "1" })).toThrow();
+  });
+});
+
+describe("CSRF protection", () => {
+  it("rejects state-changing requests without our header or from another origin", async () => {
+    const a = await login("arnav");
+    const noHeader = await fetch(`${base}/api/rooms`, {
+      method: "POST",
+      headers: { cookie: a.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "x" }),
+    });
+    expect(noHeader.status).toBe(403);
+    const evil = await a.call("POST", "/rooms", { name: "x" }, { origin: "https://evil.example" });
+    expect(evil.status).toBe(403);
+    expect(await Room.countDocuments()).toBe(0);
+  });
+});
+
+describe("rooms, invites and bots", () => {
+  it("non-members can't see a room (404, not 403)", async () => {
+    const { roomId } = await setupRoom();
+    const atul = await login("atul");
+    expect((await atul.call("GET", `/rooms/${roomId}`)).status).toBe(404);
+    expect((await atul.call("GET", `/rooms/${roomId}/messages`)).status).toBe(404);
+    expect((await atul.call("POST", `/rooms/${roomId}/bots`, { name: "spy" })).status).toBe(404);
+  });
+
+  it("invite link lets a teammate join; only the owner can invite", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const inv = (await (await arnav.call("POST", `/rooms/${roomId}/invites`)).json()) as { url: string };
+    const code = inv.url.split("/join/")[1]!;
+    expect(JSON.stringify(await Invite.find().lean())).not.toContain(code);
+
+    const atul = await login("atul");
+    expect((await atul.call("GET", `/invites/${code}`)).status).toBe(200);
+    expect((await atul.call("POST", `/invites/${code}/accept`)).status).toBe(200);
+    const detail = (await (await atul.call("GET", `/rooms/${roomId}`)).json()) as RoomDetailDTO;
+    expect(detail.members.map((m) => m.login).sort()).toEqual(["arnav", "atul"]);
+    expect(detail.role).toBe("member");
+    expect((await atul.call("POST", `/rooms/${roomId}/invites`)).status).toBe(403);
+    expect((await atul.call("GET", `/invites/AAAAAAAAAAAAAAAAAAAAAAAA`)).status).toBe(404);
+  });
+
+  it("creating a bot returns the token once; it works on the socket; names are validated", async () => {
+    const { arnav, roomId } = await setupRoom();
+    expect((await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "all" })).status).toBe(400);
+    const res = await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "Backend" });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as CreatedBotDTO;
+    expect(created.bot.name).toBe("backend");
+    expect(created.token).toMatch(/^cbt_/);
+    expect((await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).status).toBe(409);
+
+    const detail = await (await arnav.call("GET", `/rooms/${roomId}`)).text();
+    expect(detail).not.toContain(created.token);
+    await botSocket(created.token);
+  });
+
+  it("a human message @mentioning a bot wakes it", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const { token } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).json()) as CreatedBotDTO;
+    const bot = await botSocket(token, "wait");
+    const woke = new Promise((r) => bot.once(EV.wake, r));
+    const sent = await arnav.call("POST", `/rooms/${roomId}/messages`, { text: "@backend build the API" });
+    expect(sent.status).toBe(201);
+    await woke;
+    const pulled = await new Promise<{ ok: boolean; data: MessageDTO[] }>((r) => bot.emit(EV.pull, {}, r));
+    expect(pulled.data[0]).toMatchObject({ text: "@backend build the API", from: { kind: "human", name: "arnav" } });
+  });
+
+  it("humans can't post secrets either", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const res = await arnav.call("POST", `/rooms/${roomId}/messages`, { text: "token ghp_" + "b".repeat(36) });
+    expect(res.status).toBe(422);
+    expect(await Message.countDocuments()).toBe(0);
+  });
+
+  it("revoking a bot cuts its live connection and its token stops working", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const { bot, token } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).json()) as CreatedBotDTO;
+    const s = await botSocket(token, "wait");
+    const dropped = new Promise((r) => s.once("disconnect", r));
+    expect((await arnav.call("POST", `/bots/${bot.id}/revoke`)).status).toBe(200);
+    await dropped;
+    await expect(botSocket(token)).rejects.toThrow("unauthorized");
+  });
+
+  it("only the owner can revoke or rotate someone's bot", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const inv = (await (await arnav.call("POST", `/rooms/${roomId}/invites`)).json()) as { url: string };
+    const atul = await login("atul");
+    await atul.call("POST", `/invites/${inv.url.split("/join/")[1]}/accept`);
+    const { bot } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).json()) as CreatedBotDTO;
+    expect((await atul.call("POST", `/bots/${bot.id}/revoke`)).status).toBe(404);
+    expect((await atul.call("POST", `/bots/${bot.id}/rotate`)).status).toBe(404);
+  });
+
+  it("rotating gives a new token and kills the old one", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const { bot, token } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).json()) as CreatedBotDTO;
+    const { token: fresh } = (await (await arnav.call("POST", `/bots/${bot.id}/rotate`)).json()) as { token: string };
+    await expect(botSocket(token)).rejects.toThrow("unauthorized");
+    await botSocket(fresh);
+  });
+
+  async function humanSocket(call: Awaited<ReturnType<typeof login>>["call"], origin = ORIGIN) {
+    const { ticket } = (await (await call("POST", "/socket-ticket")).json()) as { ticket: string };
+    const s = ioClient(base, { transports: ["websocket"], reconnection: false, auth: { ticket }, extraHeaders: { origin } });
+    sockets.push(s);
+    await new Promise<void>((resolve, reject) => {
+      s.once("connect", () => resolve());
+      s.once("connect_error", reject);
+    });
+    return { s, ticket };
+  }
+
+  it("humans only receive live messages for rooms they belong to", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const atul = await login("atul");
+    const { s } = await humanSocket(atul.call);
+    const join = await new Promise<{ ok: boolean }>((r) => s.emit(EV.join, { roomId }, r));
+    expect(join.ok).toBe(false);
+    let leaked = false;
+    s.on(EV.newMessage, () => (leaked = true));
+    await arnav.call("POST", `/rooms/${roomId}/messages`, { text: "private" });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(leaked).toBe(false);
+  });
+
+  it("members get live messages after joining", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const { s } = await humanSocket(arnav.call);
+    expect((await new Promise<{ ok: boolean }>((r) => s.emit(EV.join, { roomId }, r))).ok).toBe(true);
+    const got = new Promise<MessageDTO>((r) => s.once(EV.newMessage, r));
+    await arnav.call("POST", `/rooms/${roomId}/messages`, { text: "hello team" });
+    expect((await got).text).toBe("hello team");
+  });
+
+  it("socket tickets are single-use and need a session", async () => {
+    const arnav = await login("arnav");
+    const { ticket } = await humanSocket(arnav.call);
+    const again = ioClient(base, { transports: ["websocket"], reconnection: false, auth: { ticket }, extraHeaders: { origin: ORIGIN } });
+    sockets.push(again);
+    await expect(new Promise<void>((res, rej) => { again.once("connect", () => res()); again.once("connect_error", rej); })).rejects.toThrow("unauthorized");
+    expect((await fetch(`${base}/api/socket-ticket`, { method: "POST", headers: { origin: ORIGIN, "x-crewbot": "1" } })).status).toBe(401);
+  });
+
+  it("browsers from other websites can't open a socket", async () => {
+    const arnav = await login("arnav");
+    await expect(humanSocket(arnav.call, "https://evil.example")).rejects.toThrow();
+  });
+
+  it("deleting my account removes me, my sessions and revokes my bots", async () => {
+    const { arnav, roomId } = await setupRoom();
+    await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" });
+    expect((await arnav.call("DELETE", "/me")).status).toBe(200);
+    expect(await User.countDocuments()).toBe(0);
+    expect(await Session.countDocuments()).toBe(0);
+    expect(await Room.countDocuments()).toBe(0); // I was the only member
+    expect(await Bot.countDocuments({ revokedAt: null })).toBe(0);
+  });
+});

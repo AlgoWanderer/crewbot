@@ -5,14 +5,16 @@
   "workspaces": [
     "shared",
     "hub",
-    "cli"
+    "cli",
+    "web"
   ],
   "scripts": {
     "db": "npm run db -w hub",
     "hub": "npm run dev -w hub",
     "seed": "npm run seed -w hub --",
     "test": "npm test -w hub",
-    "typecheck": "tsc -p shared && tsc -p hub && tsc -p cli"
+    "typecheck": "tsc -p shared && tsc -p hub && tsc -p cli && tsc -p web",
+    "web": "npm run dev -w web"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
