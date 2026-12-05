@@ -83,14 +83,21 @@ export function authRouter(cfg: Config, io: Server) {
           code_verifier: saved.verifier,
         }),
       });
-      const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string };
+      const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string; error_description?: string };
       ghToken = tokenJson.access_token;
-      if (!ghToken) return void fail(res, "github_denied");
+      if (!ghToken) {
+        // GitHub's reason (e.g. incorrect_client_credentials, redirect_uri_mismatch). Never contains secrets.
+        console.warn(`[auth] GitHub refused the login: ${tokenJson.error ?? `HTTP ${tokenRes.status}`} ${tokenJson.error_description ?? ""}`);
+        return void fail(res, "github_denied");
+      }
 
       const userRes = await fetch("https://api.github.com/user", {
         headers: { authorization: `Bearer ${ghToken}`, accept: "application/vnd.github+json", "user-agent": "crewbot" },
       });
-      if (!userRes.ok) return void fail(res, "github_error");
+      if (!userRes.ok) {
+        console.warn(`[auth] GitHub /user failed: HTTP ${userRes.status}`);
+        return void fail(res, "github_error");
+      }
       const gh = (await userRes.json()) as { id: number; login: string; name: string | null; avatar_url: string };
 
       const user = await User.findOneAndUpdate(
