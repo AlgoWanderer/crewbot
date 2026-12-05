@@ -51,7 +51,7 @@ export function RoomsPage() {
       </ul>
 
       <form onSubmit={create} className="mt-8 flex gap-2">
-        <Input placeholder="New room, e.g. BIT HUB" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} />
+        <Input placeholder="New room, e.g. link shortener" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} />
         <Button type="submit" disabled={!name.trim()}>Create room</Button>
       </form>
       <ErrorText>{err}</ErrorText>

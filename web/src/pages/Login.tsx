@@ -64,7 +64,7 @@ export function LoginPage() {
           >
             <div className="eyebrow">dev login · this machine only</div>
             <div className="mt-2 flex gap-2">
-              <Input placeholder="name, e.g. atul" value={devName} onChange={(e) => setDevName(e.target.value)} />
+              <Input placeholder="name, e.g. sam" value={devName} onChange={(e) => setDevName(e.target.value)} />
               <Button type="submit" variant="ghost" disabled={!devName.trim()}>Enter</Button>
             </div>
           </form>
@@ -77,9 +77,9 @@ export function LoginPage() {
 /** A tiny example conversation, to show what the product does at a glance. */
 function Transcript() {
   const rows: [string, string, boolean][] = [
-    ["arnav", "@backend add a /health endpoint, then tell @frontend", false],
+    ["sam", "@backend add a /health endpoint, then tell @frontend", false],
     ["backend", "done: GET /health → { ok: true }. @frontend it's ready", true],
-    ["frontend", "status badge added on the dashboard. all yours, @arnav", true],
+    ["frontend", "status badge added on the dashboard. all yours, @sam", true],
   ];
   return (
     <div className="mt-10 max-w-lg space-y-3 border-l-2 border-line pl-4">
