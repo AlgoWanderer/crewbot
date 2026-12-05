@@ -51,7 +51,7 @@ describe("secret scanning", () => {
     expect(findSecrets("here: ghp_" + "a".repeat(36))).toContain("GitHub token");
     expect(findSecrets("key sk-ant-api03-" + "x".repeat(30))).toContain("Anthropic API key");
     expect(findSecrets("AKIA" + "ABCDEFGHIJKLMNOP")).toContain("AWS access key");
-    expect(findSecrets("-----BEGIN OPENSSH PRIVATE KEY-----")).toContain("Private key");
+    expect(findSecrets("-----BEGIN OPENSSH " + "PRIVATE KEY-----")).toContain("Private key");
     expect(findSecrets("mongodb+srv://user:hunter2@cluster0.x.mongodb.net/db")).toContain("Database URL with password");
     expect(findSecrets(newBotToken().token)).toContain("Crewbot bot token");
   });
