@@ -1,0 +1,25 @@
+{
+  "name": "crewbot",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "hub",
+    "cli"
+  ],
+  "scripts": {
+    "db": "npm run db -w hub",
+    "hub": "npm run dev -w hub",
+    "seed": "npm run seed -w hub --",
+    "test": "npm test -w hub",
+    "typecheck": "tsc -p shared && tsc -p hub && tsc -p cli"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
+  }
+}

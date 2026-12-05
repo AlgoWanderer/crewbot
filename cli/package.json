@@ -1,0 +1,13 @@
+{
+  "name": "@crewbot/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "crewbot": "bin/crewbot.js" },
+  "dependencies": {
+    "@crewbot/shared": "*",
+    "commander": "^14.0.0",
+    "socket.io-client": "^4.8.0",
+    "tsx": "^4.20.0"
+  }
+}

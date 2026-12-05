@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { isValidName, parseMentions, wakesBot } from "@crewbot/shared";
+import { findSecrets } from "../src/secrets.ts";
+import { hashToken, newBotToken } from "../src/tokens.ts";
+import { RateLimiter } from "../src/rateLimit.ts";
+
+describe("mentions", () => {
+  it("finds @names, lowercases and de-duplicates", () => {
+    expect(parseMentions("hey @Backend and @frontend, @backend again")).toEqual(["backend", "frontend"]);
+  });
+  it("ignores emails and mid-word @", () => {
+    expect(parseMentions("mail arnav@example.com or foo@bar")).toEqual([]);
+  });
+  it("handles punctuation after a name", () => {
+    expect(parseMentions("done (@frontend). @all: review?")).toEqual(["frontend", "all"]);
+  });
+});
+
+describe("wake routing", () => {
+  const msg = (from: string, mentions: string[], kind: "bot" | "human" = "bot") => ({
+    from: { kind, name: from },
+    mentions,
+  });
+  it("wakes the mentioned bot only", () => {
+    expect(wakesBot(msg("a", ["b"]), "b")).toBe(true);
+    expect(wakesBot(msg("a", ["b"]), "c")).toBe(false);
+  });
+  it("@all wakes everyone except the sender", () => {
+    expect(wakesBot(msg("a", ["all"]), "b")).toBe(true);
+    expect(wakesBot(msg("a", ["all"]), "a")).toBe(false);
+  });
+  it("a bot never wakes itself", () => {
+    expect(wakesBot(msg("a", ["a"]), "a")).toBe(false);
+  });
+  it("unmentioned chatter wakes nobody", () => {
+    expect(wakesBot(msg("a", []), "b")).toBe(false);
+  });
+});
+
+describe("names", () => {
+  it("rejects reserved and malformed names", () => {
+    expect(isValidName("backend")).toBe(true);
+    expect(isValidName("all")).toBe(false);
+    expect(isValidName("Bad Name")).toBe(false);
+    expect(isValidName("1abc")).toBe(false);
+  });
+});
+
+describe("secret scanning", () => {
+  it("blocks real-looking credentials", () => {
+    expect(findSecrets("here: ghp_" + "a".repeat(36))).toContain("GitHub token");
+    expect(findSecrets("key sk-ant-api03-" + "x".repeat(30))).toContain("Anthropic API key");
+    expect(findSecrets("AKIA" + "ABCDEFGHIJKLMNOP")).toContain("AWS access key");
+    expect(findSecrets("-----BEGIN OPENSSH PRIVATE KEY-----")).toContain("Private key");
+    expect(findSecrets("mongodb+srv://user:hunter2@cluster0.x.mongodb.net/db")).toContain("Database URL with password");
+    expect(findSecrets(newBotToken().token)).toContain("Crewbot bot token");
+  });
+  it("lets normal dev talk through", () => {
+    expect(findSecrets("the API returns { token: string } and uses GITHUB_TOKEN from env")).toEqual([]);
+    expect(findSecrets("mongodb://localhost:27017/test")).toEqual([]);
+    expect(findSecrets("run gh auth status")).toEqual([]);
+  });
+});
+
+describe("tokens", () => {
+  it("are random, prefixed, and only the hash is kept", () => {
+    const a = newBotToken();
+    const b = newBotToken();
+    expect(a.token).not.toEqual(b.token);
+    expect(a.token.startsWith("cbt_")).toBe(true);
+    expect(a.tokenHash).toEqual(hashToken(a.token));
+    expect(a.tokenHash).not.toContain(a.token);
+  });
+});
+
+describe("rate limiter", () => {
+  it("allows up to max per window", () => {
+    const rl = new RateLimiter(2, 60_000);
+    expect(rl.take("k")).toBe(true);
+    expect(rl.take("k")).toBe(true);
+    expect(rl.take("k")).toBe(false);
+    expect(rl.isBlocked("k")).toBe(true);
+    expect(rl.isBlocked("other")).toBe(false);
+  });
+});

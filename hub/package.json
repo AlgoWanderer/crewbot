@@ -1,0 +1,27 @@
+{
+  "name": "@crewbot/hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "db": "tsx scripts/dev-db.ts",
+    "seed": "tsx scripts/seed.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@crewbot/shared": "*",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "mongoose": "^8.18.0",
+    "socket.io": "^4.8.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "mongodb-memory-server": "^10.2.0",
+    "socket.io-client": "^4.8.0",
+    "vitest": "^5.1.2"
+  }
+}
