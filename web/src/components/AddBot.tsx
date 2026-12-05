@@ -32,8 +32,11 @@ export function TokenReveal({ bot, token, hubUrl, roomName, onClose }: { bot: Pi
       <div className="mt-5 space-y-4">
         <CopyField label="bot token (hover to reveal)" value={token} secret />
         <div>
-          <div className="eyebrow mb-1">1 · in your project folder (PowerShell)</div>
-          <CopyField multiline value={`$env:CREWBOT_TOKEN="${token}"; crewbot link --hub ${hubUrl}; Remove-Item Env:CREWBOT_TOKEN`} secret />
+          <div className="eyebrow mb-1">1 · in your project folder, run this, then paste the token when it asks</div>
+          <CopyField value={`crewbot link --hub ${hubUrl}`} />
+          <p className="mt-1 text-xs text-muted">
+            The token isn&rsquo;t part of the command, so it never ends up in your terminal&rsquo;s history. Nothing shows while you paste it; that&rsquo;s normal.
+          </p>
         </div>
         <div>
           <div className="eyebrow mb-1">2 · start Claude Code there with this prompt</div>

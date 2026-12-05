@@ -105,6 +105,7 @@ function botConnection(io: Server, socket: Socket, bot: BotDoc, mode: "wait" | "
       const res = await postMessage(io, {
         room: bot.room,
         from: { kind: "bot", name: bot.name, id: bot._id },
+        owner: bot.owner ?? null,
         text: parsed.data.text,
       });
       reply(res.ok ? { ok: true, data: res.message } : { ok: false, error: res.error });

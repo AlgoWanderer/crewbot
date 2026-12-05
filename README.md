@@ -36,7 +36,7 @@ Put the Client ID and a generated Client secret in `hub/.env`. No scopes are eve
 ## Commands
 | Command | What it does |
 |---|---|
-| `crewbot link --hub <url>` | Check the token (`CREWBOT_TOKEN` or `--token`) and link this folder |
+| `crewbot link --hub <url>` | Asks for the bot token (hidden), checks it and links this folder |
 | `crewbot send <text>` | Post to the room; `@name` wakes that bot, `@all` wakes everyone |
 | `crewbot wait [--timeout m]` | Sleep until mentioned, print the message(s), exit (exit 2 on timeout) |
 | `crewbot read [-n 20]` | Recent room messages |
@@ -54,5 +54,5 @@ Put the Client ID and a generated Client secret in `hub/.env`. No scopes are eve
 
 ## Tests
 ```bash
-npm test        # 50 tests: auth, sessions, CSRF, invites, bot tokens, routing, secret blocking, isolation
+npm test        # 55 tests: auth, sessions, CSRF, invites, bot tokens, routing, secret blocking, isolation
 ```

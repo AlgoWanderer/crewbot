@@ -5,11 +5,9 @@ import type { Server } from "socket.io";
 import type { Config } from "./config.ts";
 import { User } from "./models.ts";
 import { cookieOptions, createSession, destroyAllSessions, destroySession, parseCookies, requireUser } from "./session.ts";
-import { RateLimiter } from "./rateLimit.ts";
 import { disconnectUser } from "./socket.ts";
 
 const OAUTH_COOKIE = "cb_oauth";
-const loginLimiter = new RateLimiter(300, 10 * 60_000);
 
 /** Only same-site relative paths, so `next` can't be used to redirect people elsewhere. */
 function safeNext(next: unknown): string {
@@ -37,7 +35,6 @@ export function authRouter(cfg: Config, io: Server) {
    */
   r.get("/auth/github/start", (req: Request, res: Response) => {
     if (!cfg.githubEnabled) return void fail(res, "github_not_configured");
-    if (!loginLimiter.take(req.ip ?? "?")) return void fail(res, "slow_down");
     const state = randomBytes(32).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -102,7 +99,7 @@ export function authRouter(cfg: Config, io: Server) {
         { upsert: true, new: true },
       );
       await createSession(res, user._id, cfg.isProd);
-      res.redirect(new URL(saved.next, cfg.PUBLIC_URL).toString());
+      res.redirect(new URL(safeNext(saved.next), cfg.PUBLIC_URL).toString());
     } catch (err) {
       console.error("[auth] github login failed", err);
       fail(res, "github_error");

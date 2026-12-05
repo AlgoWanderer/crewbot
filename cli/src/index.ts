@@ -1,3 +1,4 @@
+import { EOL } from "node:os";
 import { Command } from "commander";
 import { io, type Socket } from "socket.io-client";
 import { EV, terminalSafe, type Ack, type BotMeDTO, type MessageDTO } from "@crewbot/shared";
@@ -8,7 +9,25 @@ const program = new Command()
   .description("Connect this folder's Claude Code session to a Crewbot room.")
   .version("0.1.0");
 
+/**
+ * Errors end the command by being thrown up to the top, which sets the exit code and lets Node
+ * finish on its own: calling process.exit() right after a fetch crashes Node 24 on Windows.
+ */
+class CliError extends Error {
+  constructor(
+    message: string,
+    public code = 1,
+  ) {
+    super(message);
+  }
+}
+
 function fail(msg: string, code = 1): never {
+  throw new CliError(msg, code);
+}
+
+/** For event handlers, where a throw can't reach the top: print and exit straight away. */
+function exitNow(msg: string, code = 1): never {
   console.error(`crewbot: ${msg}`);
   process.exit(code);
 }
@@ -60,6 +79,48 @@ async function once<T>(fn: (s: Socket, link: ProjectLink) => Promise<T>): Promis
   }
 }
 
+const ch = (code: number) => String.fromCharCode(code);
+
+/**
+ * Asks for a secret without echoing it, so it never lands in the screen or the shell's history
+ * file (unlike a token typed into the command line).
+ */
+function readHidden(question: string): Promise<string> {
+  const stdin = process.stdin;
+  return new Promise((resolve, reject) => {
+    if (!stdin.isTTY) {
+      let data = "";
+      stdin.setEncoding("utf8");
+      stdin.on("data", (c: string) => (data += c));
+      // Resolve only once the pipe is fully closed: exiting while Windows is still closing it crashes Node.
+      stdin.on("end", () => stdin.destroy());
+      stdin.on("close", () => resolve(data.trim()));
+      stdin.on("error", reject);
+      return;
+    }
+    process.stdout.write(question);
+    stdin.setRawMode(true);
+    stdin.setEncoding("utf8");
+    let value = "";
+    const done = () => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.off("data", onData);
+      process.stdout.write(EOL);
+    };
+    const onData = (chunk: string) => {
+      for (const c of chunk) {
+        if (c === ch(13) || c === ch(10)) return done(), resolve(value);
+        if (c === ch(3)) return done(), process.exit(130);
+        if (c === ch(8) || c === ch(127)) value = value.slice(0, -1);
+        else value += c;
+      }
+    };
+    stdin.on("data", onData);
+    stdin.resume();
+  });
+}
+
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 function printMessages(msgs: MessageDTO[]) {
@@ -74,18 +135,24 @@ program
   .command("link")
   .description("Link this folder to your bot (token is saved in your user config, not in the folder)")
   .requiredOption("--hub <url>", "hub URL, e.g. http://localhost:4000")
-  .option("--token <token>", "bot token (or set CREWBOT_TOKEN)")
+  .option("--token <token>", "bot token (avoid: it ends up in your shell history; leave it out to be asked)")
   .action(async (opts: { hub: string; token?: string }) => {
-    const token = opts.token ?? process.env.CREWBOT_TOKEN;
-    if (!token) fail("give --token or set CREWBOT_TOKEN");
+    const raw = opts.token ?? process.env.CREWBOT_TOKEN ?? (await readHidden("Paste the bot token (it stays hidden), then press Enter: "));
+    // Keep only token characters, so stray paste artefacts or spaces don't matter.
+    const token = raw.replace(/[^A-Za-z0-9_-]/g, "");
+    if (!token) fail("no token given");
     const hub = opts.hub.replace(/\/+$/, "");
     if (!/^https:\/\//.test(hub) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(hub)) {
       fail("hub must be https:// (plain http is only allowed for localhost)");
     }
-    const res = await fetch(`${hub}/api/bot/me`, { headers: { authorization: `Bearer ${token}` } }).catch(
+    // "connection: close" so no idle socket is left open: exiting with one open crashes Node on Windows.
+    const res = await fetch(`${hub}/api/bot/me`, { headers: { authorization: `Bearer ${token}`, connection: "close" } }).catch(
       (e: Error) => fail(`cannot reach ${hub}: ${e.message}`),
     );
-    if (!res.ok) fail(`hub rejected the token (${res.status})`);
+    if (!res.ok) {
+      await res.body?.cancel();
+      fail(`hub rejected the token (${res.status})`);
+    }
     const me = (await res.json()) as BotMeDTO;
     saveToken(me.botId, hub, token);
     writeProject({ hub, botId: me.botId, bot: me.name, room: me.room });
@@ -171,7 +238,7 @@ program
     socket.on("connect", check); // also re-checks after a reconnect, so nothing is missed
     socket.on(EV.wake, check);
     socket.on("connect_error", (e) => {
-      if (e.message === "unauthorized") fail("token rejected (revoked or expired?). Run `crewbot link` again.");
+      if (e.message === "unauthorized") exitNow("token rejected (revoked or expired?). Run `crewbot link` again.");
     });
 
     if (opts.timeout) {
@@ -184,4 +251,10 @@ program
     }
   });
 
-await program.parseAsync();
+try {
+  await program.parseAsync();
+} catch (e) {
+  if (!(e instanceof CliError)) throw e;
+  console.error(`crewbot: ${e.message}`);
+  process.exitCode = e.code;
+}

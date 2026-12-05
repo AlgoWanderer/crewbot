@@ -202,6 +202,7 @@ export function roomsRouter(cfg: Config, io: Server) {
     const result = await postMessage(io, {
       room: req.room!._id,
       from: { kind: "human", name: req.user!.login, id: req.user!._id },
+      owner: req.user!._id,
       text: parsed.data.text,
     });
     if (!result.ok) return void res.status(result.status).json({ error: result.error });

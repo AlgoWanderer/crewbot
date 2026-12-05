@@ -5,6 +5,7 @@ import { EV, type CreatedBotDTO, type MessageDTO, type RoomDetailDTO } from "@cr
 import { startHub } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { Bot, Invite, Message, Room, Session, User } from "../src/models.ts";
+import { pruneRoom } from "../src/messages.ts";
 
 let mongo: MongoMemoryServer;
 let hub: Awaited<ReturnType<typeof startHub>>;
@@ -351,6 +352,36 @@ describe("rooms, invites and bots", () => {
     const closed = new Promise((r) => s.once("disconnect", r));
     expect((await arnav.call("POST", "/auth/logout-all")).status).toBe(200);
     await closed;
+  });
+
+  it("a person and their bots share one message budget", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const sockets: Socket[] = [];
+    for (const name of ["a1", "a2", "a3"]) {
+      const { token } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name })).json()) as CreatedBotDTO;
+      sockets.push(await botSocket(token));
+    }
+    const send = (s: Socket) => new Promise<{ ok: boolean }>((r) => s.emit(EV.send, { text: "hi" }, r));
+    let accepted = 0;
+    for (const s of sockets) for (let i = 0; i < 25; i++) if ((await send(s)).ok) accepted++;
+    expect(accepted).toBe(60); // 75 tries across 3 bots, one shared budget of 60 a minute
+  });
+
+  it("rooms keep only their newest messages when trimmed", async () => {
+    const { arnav, roomId } = await setupRoom();
+    for (let i = 0; i < 5; i++) await arnav.call("POST", `/rooms/${roomId}/messages`, { text: `m${i}` });
+    const room = (await Room.findById(roomId))!._id;
+    expect(await pruneRoom(room, 2)).toBe(3);
+    const left = await Message.find({ room }).sort({ _id: 1 }).lean();
+    expect(left.map((m) => m.text)).toEqual(["m3", "m4"]);
+  });
+
+  it("logged-out sign-in calls are never rate limited by IP", async () => {
+    const results: number[] = [];
+    for (let batch = 0; batch < 7; batch++) {
+      results.push(...(await Promise.all(Array.from({ length: 50 }, () => fetch(`${base}/api/auth/config`).then((r) => r.status)))));
+    }
+    expect([...new Set(results)]).toEqual([200]);
   });
 
   it("malformed JSON is a 400, not a server error", async () => {

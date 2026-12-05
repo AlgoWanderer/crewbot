@@ -29,10 +29,14 @@ export function createApp(cfg: Config, io: Server) {
 
   app.use("/api", (req, res, next) => {
     // Website calls all arrive via Vercel (one IP for everyone), so key logged-in traffic by session.
+    res.set("cache-control", "no-store");
     const session = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    // Signing in reaches us through Vercel, so logged-out visitors share a handful of IPs. Limiting
+    // those by IP would let one person lock everyone out of logging in. The sign-in steps are cheap
+    // and guarded by the OAuth state check, so they are left unlimited.
+    if (!session && req.path.startsWith("/auth/")) return next();
     const key = session ? `s:${hashToken(session)}` : `ip:${req.ip ?? "?"}`;
     if (!apiLimiter.take(key)) return void res.status(429).json({ error: "too many requests" });
-    res.set("cache-control", "no-store");
     next();
   });
 

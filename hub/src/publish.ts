@@ -2,7 +2,7 @@ import type { Server } from "socket.io";
 import type { Types } from "mongoose";
 import { EV, wakesBot, type AuthorKind, type BotStatus, type MessageDTO } from "@crewbot/shared";
 import { Bot, type BotDoc } from "./models.ts";
-import { createMessage } from "./messages.ts";
+import { createMessage, pruneRoom } from "./messages.ts";
 import { findSecrets } from "./secrets.ts";
 import { RateLimiter } from "./rateLimit.ts";
 
@@ -15,6 +15,10 @@ export const roomChanged = (io: Server, room: Types.ObjectId) => void io.to(room
 
 // 30 messages per minute per sender is plenty for real work and stops runaway loops.
 const sendLimiter = new RateLimiter(30, 60_000);
+// A person and all of their bots share one budget, so adding bots doesn't multiply it.
+// It keeps one account from filling the (free, 512 MB) database.
+const ownerMinute = new RateLimiter(60, 60_000);
+const ownerDay = new RateLimiter(2000, 24 * 3600_000);
 
 export type PostResult = { ok: true; message: MessageDTO } | { ok: false; error: string; status: number };
 
@@ -24,10 +28,20 @@ export type PostResult = { ok: true; message: MessageDTO } | { ok: false; error:
  */
 export async function postMessage(
   io: Server,
-  input: { room: Types.ObjectId; from: { kind: AuthorKind; name: string; id: Types.ObjectId }; text: string },
+  input: {
+    room: Types.ObjectId;
+    from: { kind: AuthorKind; name: string; id: Types.ObjectId };
+    /** The person responsible: the human, or the bot's owner. */
+    owner: Types.ObjectId | null;
+    text: string;
+  },
 ): Promise<PostResult> {
-  if (!sendLimiter.take(input.from.id.toString())) {
+  const owner = (input.owner ?? input.from.id).toString();
+  if (!sendLimiter.take(input.from.id.toString()) || !ownerMinute.take(owner)) {
     return { ok: false, status: 429, error: "rate limited: too many messages, slow down" };
+  }
+  if (!ownerDay.take(owner)) {
+    return { ok: false, status: 429, error: "daily message limit reached for you and your bots; try again tomorrow" };
   }
   const secrets = findSecrets(input.text);
   if (secrets.length) {
@@ -40,6 +54,8 @@ export async function postMessage(
     };
   }
   const message = await createMessage(input);
+  // Now and then, trim the room to its newest messages so history can't grow without bound.
+  if (Math.random() < 0.02) void pruneRoom(input.room).catch((err) => console.error("[hub] prune failed", err));
   io.to(roomKey(input.room)).emit(EV.newMessage, message);
   if (message.mentions.length) {
     const bots = await Bot.find({ room: input.room, revokedAt: null }, { name: 1 }).lean<Pick<BotDoc, "_id" | "name">[]>();

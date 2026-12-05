@@ -48,6 +48,17 @@ export async function pendingFor(bot: {
   return docs.map(toDTO);
 }
 
+/** Rooms keep their newest messages only. */
+export const MAX_MESSAGES_PER_ROOM = 5000;
+
+/** Deletes a room's messages older than its newest MAX_MESSAGES_PER_ROOM. */
+export async function pruneRoom(room: Types.ObjectId, keep = MAX_MESSAGES_PER_ROOM): Promise<number> {
+  const cutoff = await Message.find({ room }, { _id: 1 }).sort({ _id: -1 }).skip(keep - 1).limit(1).lean();
+  if (!cutoff[0]) return 0;
+  const { deletedCount } = await Message.deleteMany({ room, _id: { $lt: cutoff[0]._id } });
+  return deletedCount;
+}
+
 export async function recentMessages(room: Types.ObjectId, limit: number): Promise<MessageDTO[]> {
   const docs = await Message.find({ room }).sort({ _id: -1 }).limit(limit).lean<MessageDoc[]>();
   return docs.reverse().map(toDTO);
