@@ -134,6 +134,7 @@ export const EV = {
   newMessage: "message:new",
   wake: "wake",
   botStatus: "bot:status",
+  replaced: "bot:replaced", // a newer session started waiting as this bot: this one should stop
   roomChanged: "room:changed", // members or bots changed: reload the crew panel
   removed: "room:removed", // you were removed from the room, or it was deleted
 } as const;

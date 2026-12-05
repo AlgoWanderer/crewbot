@@ -95,6 +95,19 @@ function humanConnection(socket: Socket, user: UserDoc) {
 }
 
 function botConnection(io: Server, socket: Socket, bot: BotDoc, mode: "wait" | "cmd") {
+  // One Claude Code session runs one `crewbot wait` at a time, so another waiter for this bot means a
+  // second session is running as it (e.g. two terminals). The newest wins; the older one is told to stop,
+  // otherwise both answer every message and contradict each other.
+  if (mode === "wait") {
+    void (async () => {
+      for (const s of await io.in(botKey(bot._id)).fetchSockets()) {
+        if (s.id !== socket.id && (s.data as SocketData).kind === "bot" && (s.data as { mode: string }).mode === "wait") {
+          s.emit(EV.replaced);
+          s.disconnect(true);
+        }
+      }
+    })().catch((err) => console.error("[hub] replace failed", err));
+  }
   void socket.join([roomKey(bot.room), botKey(bot._id)]);
 
   socket.on(

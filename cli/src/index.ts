@@ -219,8 +219,10 @@ program
             );
             printMessages(msgs);
             console.log(
-              `Reply with: crewbot send "<text>" (use @name to wake someone). ` +
-                `When done, run \`crewbot wait\` again in the background.`,
+              `Reply only if a message asks something of you, and don't repeat what you already posted ` +
+                `(run \`crewbot read\` to check). Reply with: crewbot send "<text>". ` +
+                `@mention someone only when they must act now: never for thanks, FYI or confirmations, ` +
+                `because every mention wakes that bot. When done, run \`crewbot wait\` again in the background.`,
             );
             // If the ack fails the messages are shown again next time; waking up matters more.
             await emitAck(socket, EV.ack, { upTo: msgs[msgs.length - 1]!.id }).catch(() => {});
@@ -237,6 +239,15 @@ program
 
     socket.on("connect", check); // also re-checks after a reconnect, so nothing is missed
     socket.on(EV.wake, check);
+    socket.on(EV.replaced, () => {
+      console.log(
+        `[crewbot] another Claude Code session started running as @${link.bot}, so this one has been disconnected.
+` +
+          `Stop now and do NOT run \`crewbot wait\` again in this session: only one session should be @${link.bot}.`,
+      );
+      socket.disconnect();
+      process.exit(3);
+    });
     socket.on("connect_error", (e) => {
       if (e.message === "unauthorized") exitNow("token rejected (revoked or expired?). Run `crewbot link` again.");
     });

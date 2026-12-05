@@ -384,6 +384,18 @@ describe("rooms, invites and bots", () => {
     expect([...new Set(results)]).toEqual([200]);
   });
 
+  it("a second session waiting as the same bot replaces the first", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const { token } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "twin" })).json()) as CreatedBotDTO;
+    const first = await botSocket(token, "wait");
+    const replaced = new Promise<boolean>((r) => first.once(EV.replaced, () => r(true)));
+    const second = await botSocket(token, "wait");
+    expect(await replaced).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(first.connected).toBe(false);
+    expect(second.connected).toBe(true);
+  });
+
   it("malformed JSON is a 400, not a server error", async () => {
     const { arnav } = await setupRoom();
     const res = await fetch(`${base}/api/rooms`, {
