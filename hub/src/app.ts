@@ -6,10 +6,10 @@ import { Server } from "socket.io";
 import type { BotMeDTO } from "@crewbot/shared";
 import type { Config } from "./config.ts";
 import { Room } from "./models.ts";
-import { findBotByToken } from "./tokens.ts";
+import { findBotByToken, hashToken } from "./tokens.ts";
 import { attachSocket } from "./socket.ts";
 import { RateLimiter } from "./rateLimit.ts";
-import { loadUser, sameOriginOnly } from "./session.ts";
+import { loadUser, parseCookies, sameOriginOnly, SESSION_COOKIE } from "./session.ts";
 import { authRouter } from "./auth.ts";
 import { roomsRouter } from "./rooms.ts";
 
@@ -28,7 +28,10 @@ export function createApp(cfg: Config, io: Server) {
   });
 
   app.use("/api", (req, res, next) => {
-    if (!apiLimiter.take(req.ip ?? "?")) return void res.status(429).json({ error: "too many requests" });
+    // Website calls all arrive via Vercel (one IP for everyone), so key logged-in traffic by session.
+    const session = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    const key = session ? `s:${hashToken(session)}` : `ip:${req.ip ?? "?"}`;
+    if (!apiLimiter.take(key)) return void res.status(429).json({ error: "too many requests" });
     res.set("cache-control", "no-store");
     next();
   });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isValidName, parseMentions, wakesBot } from "@crewbot/shared";
 import { findSecrets } from "../src/secrets.ts";
 import { hashToken, newBotToken } from "../src/tokens.ts";
-import { RateLimiter } from "../src/rateLimit.ts";
+import { clientIp, RateLimiter } from "../src/rateLimit.ts";
 
 describe("mentions", () => {
   it("finds @names, lowercases and de-duplicates", () => {
@@ -81,5 +81,12 @@ describe("rate limiter", () => {
     expect(rl.take("k")).toBe(false);
     expect(rl.isBlocked("k")).toBe(true);
     expect(rl.isBlocked("other")).toBe(false);
+  });
+});
+
+describe("client ip", () => {
+  it("uses the entry our proxy appended, not one the client made up", () => {
+    expect(clientIp({ "x-forwarded-for": "6.6.6.6, 203.0.113.9" }, "10.0.0.1")).toBe("203.0.113.9");
+    expect(clientIp({}, "10.0.0.1")).toBe("10.0.0.1");
   });
 });

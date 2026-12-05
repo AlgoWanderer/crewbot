@@ -255,6 +255,25 @@ describe("rooms, invites and bots", () => {
     await expect(humanSocket(arnav.call, "https://evil.example")).rejects.toThrow();
   });
 
+  it("room owner can delete the room and everything in it; members can't", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const inv = (await (await arnav.call("POST", `/rooms/${roomId}/invites`)).json()) as { url: string };
+    const atul = await login("atul");
+    await atul.call("POST", `/invites/${inv.url.split("/join/")[1]}/accept`);
+    const { token } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" })).json()) as CreatedBotDTO;
+    await arnav.call("POST", `/rooms/${roomId}/messages`, { text: "hello" });
+    expect((await atul.call("DELETE", `/rooms/${roomId}`)).status).toBe(403);
+
+    const s = await botSocket(token, "wait");
+    const dropped = new Promise((r) => s.once("disconnect", r));
+    expect((await arnav.call("DELETE", `/rooms/${roomId}`)).status).toBe(200);
+    await dropped;
+    expect(await Room.countDocuments()).toBe(0);
+    expect(await Message.countDocuments()).toBe(0);
+    expect(await Bot.countDocuments()).toBe(0);
+    expect(await Invite.countDocuments()).toBe(0);
+  });
+
   it("deleting my account removes me, my sessions and revokes my bots", async () => {
     const { arnav, roomId } = await setupRoom();
     await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "backend" });

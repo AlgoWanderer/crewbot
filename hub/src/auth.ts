@@ -7,7 +7,7 @@ import { cookieOptions, createSession, destroyAllSessions, destroySession, parse
 import { RateLimiter } from "./rateLimit.ts";
 
 const OAUTH_COOKIE = "cb_oauth";
-const loginLimiter = new RateLimiter(20, 10 * 60_000);
+const loginLimiter = new RateLimiter(300, 10 * 60_000);
 
 /** Only same-site relative paths, so `next` can't be used to redirect people elsewhere. */
 function safeNext(next: unknown): string {

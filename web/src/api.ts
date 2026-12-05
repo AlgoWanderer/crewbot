@@ -48,6 +48,7 @@ export const api = {
   rooms: () => call<RoomSummaryDTO[]>("GET", "/rooms"),
   createRoom: (name: string) => call<RoomSummaryDTO>("POST", "/rooms", { name }),
   room: (id: string) => call<RoomDetailDTO>("GET", `/rooms/${id}`),
+  deleteRoom: (id: string) => call<{ ok: true }>("DELETE", `/rooms/${id}`),
   messages: (id: string) => call<MessageDTO[]>("GET", `/rooms/${id}/messages?limit=100`),
   send: (id: string, text: string) => call<MessageDTO>("POST", `/rooms/${id}/messages`, { text }),
 

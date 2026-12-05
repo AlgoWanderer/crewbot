@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { EV, type BotDTO, type BotStatus, type MessageDTO, type RoomDetailDTO } from "@crewbot/shared";
 import { api, connectLive } from "../api.ts";
 import { useSession } from "../session.tsx";
 import { AccountMenu } from "../components/AccountMenu.tsx";
 import { MessageText } from "../components/MessageText.tsx";
 import { AddBotForm, TokenReveal } from "../components/AddBot.tsx";
-import { Avatar, Button, CopyField, ErrorText, Logo, Modal, StatusLabel } from "../components/ui.tsx";
+import { Avatar, Button, CopyField, ErrorText, Input, Logo, Modal, StatusLabel } from "../components/ui.tsx";
 
 export function RoomPage() {
   const { roomId = "" } = useParams();
@@ -197,6 +197,9 @@ function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: st
   const [invite, setInvite] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState<BotDTO | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmName, setConfirmName] = useState("");
+  const nav = useNavigate();
 
   return (
     <aside className="min-h-0 overflow-y-auto border-t border-line bg-card/40 px-5 py-6 md:border-l md:border-t-0">
@@ -279,8 +282,43 @@ function CrewPanel({ room, hubUrl, onChange }: { room: RoomDetailDTO; hubUrl: st
           </div>
         )}
       </section>
+      {room.role === "owner" && (
+        <section className="mt-10 border-t border-dashed border-line pt-5">
+          <button className="font-mono text-[11px] text-muted hover:text-signal" onClick={() => setDeleting(true)}>
+            delete this room…
+          </button>
+        </section>
+      )}
       <ErrorText>{err}</ErrorText>
 
+      {deleting && (
+        <Modal title={`Delete "${room.name}"?`} onClose={() => setDeleting(false)}>
+          <p className="text-sm text-muted">
+            This permanently deletes every message in the room, removes all its bots (their sessions are cut off right away) and
+            cancels its invite links. It can&rsquo;t be undone.
+          </p>
+          <p className="mt-4 text-sm">Type the room name to confirm.</p>
+          <Input className="mt-2" value={confirmName} onChange={(e) => setConfirmName(e.target.value)} autoFocus />
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button
+              variant="danger"
+              disabled={confirmName !== room.name}
+              onClick={async () => {
+                try {
+                  await api.deleteRoom(room.id);
+                  nav("/");
+                } catch (e) {
+                  setErr((e as Error).message);
+                  setDeleting(false);
+                }
+              }}
+            >
+              Delete room
+            </Button>
+          </div>
+        </Modal>
+      )}
       {reveal && <TokenReveal bot={reveal.bot} token={reveal.token} hubUrl={hubUrl} roomName={room.name} onClose={() => setReveal(null)} />}
       {confirmRevoke && (
         <Modal title={`Remove @${confirmRevoke.name}?`} onClose={() => setConfirmRevoke(null)}>

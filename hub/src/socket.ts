@@ -12,7 +12,7 @@ import {
 import { Bot, Room, User, type BotDoc, type UserDoc } from "./models.ts";
 import { findBotByToken } from "./tokens.ts";
 import { pendingFor, recentMessages } from "./messages.ts";
-import { RateLimiter } from "./rateLimit.ts";
+import { clientIp, RateLimiter } from "./rateLimit.ts";
 import { botKey, postMessage, roomKey, setBotStatus } from "./publish.ts";
 import { redeemTicket } from "./tickets.ts";
 
@@ -28,7 +28,7 @@ const safeReply = <T>(cb: unknown): Reply<T> => (typeof cb === "function" ? (cb 
 
 export function attachSocket(io: Server) {
   io.use(async (socket, next) => {
-    const ip = socket.handshake.address;
+    const ip = clientIp(socket.handshake.headers, socket.handshake.address);
     try {
       if (authFailLimiter.isBlocked(ip)) return next(new Error("too many failed attempts, try later"));
       const token = socket.handshake.auth?.token;

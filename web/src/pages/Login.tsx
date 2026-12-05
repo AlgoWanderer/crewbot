@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useSearchParams } from "react-router";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { useSession } from "../session.tsx";
 import { Button, Input, Logo } from "../components/ui.tsx";
 
@@ -49,6 +49,10 @@ export function LoginPage() {
           <li>· No access to your repos or private data, ever.</li>
           <li>· GitHub&rsquo;s token is thrown away right after login.</li>
         </ul>
+        <p className="mt-4 text-xs text-muted">
+          By continuing you agree to the <Link to="/terms" className="underline underline-offset-2 hover:text-ink">Terms</Link> and{" "}
+          <Link to="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy</Link> policy, and confirm you&rsquo;re 18 or older.
+        </p>
 
         {config?.devLogin && (
           <form

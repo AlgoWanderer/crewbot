@@ -13,10 +13,10 @@ import {
   type UserDTO,
 } from "@crewbot/shared";
 import type { Config } from "./config.ts";
-import { Bot, Invite, Room, Session, User, type BotDoc, type RoomDoc, type UserDoc } from "./models.ts";
+import { Bot, Invite, Message, Room, Session, User, type BotDoc, type RoomDoc, type UserDoc } from "./models.ts";
 import { hashToken, newBotToken } from "./tokens.ts";
 import { recentMessages } from "./messages.ts";
-import { postMessage } from "./publish.ts";
+import { postMessage, roomKey } from "./publish.ts";
 import { disconnectBot } from "./socket.ts";
 import { requireUser, destroySession } from "./session.ts";
 import { RateLimiter } from "./rateLimit.ts";
@@ -80,7 +80,10 @@ export function roomsRouter(cfg: Config, io: Server) {
     const owned = await Room.find({ members: { $elemMatch: { user: me, role: "owner" } } }).lean<RoomDoc[]>();
     for (const room of owned) {
       const others = room.members.filter((m) => !m.user.equals(me));
-      if (others.length === 0) await Room.deleteOne({ _id: room._id });
+      if (others.length === 0) {
+        await Promise.all([Message.deleteMany({ room: room._id }), Bot.deleteMany({ room: room._id }), Invite.deleteMany({ room: room._id })]);
+        await Room.deleteOne({ _id: room._id });
+      }
       else if (!others.some((m) => m.role === "owner")) {
         // Hand ownership to the longest-standing member.
         await Room.updateOne({ _id: room._id, "members.user": others[0]!.user }, { $set: { "members.$.role": "owner" } });
@@ -132,6 +135,22 @@ export function roomsRouter(cfg: Config, io: Server) {
         .map((b) => botDTO(b, b.owner ? (byId.get(b.owner.toString())?.login ?? null) : null, req.user!._id)),
     };
     res.json(detail);
+  });
+
+  /** Room owner deletes the room and everything in it: messages, bots (revoked + disconnected), invites. */
+  r.delete("/rooms/:roomId", loadRoom, async (req, res) => {
+    if (req.role !== "owner") return void res.status(403).json({ error: "only the room owner can delete the room" });
+    const room = req.room!;
+    const bots = await Bot.find({ room: room._id }, { _id: 1 }).lean();
+    for (const b of bots) await disconnectBot(io, b._id);
+    await Promise.all([
+      Message.deleteMany({ room: room._id }),
+      Bot.deleteMany({ room: room._id }),
+      Invite.deleteMany({ room: room._id }),
+    ]);
+    await Room.deleteOne({ _id: room._id });
+    io.in(roomKey(room._id)).socketsLeave(roomKey(room._id));
+    res.json({ ok: true });
   });
 
   r.get("/rooms/:roomId/messages", loadRoom, async (req, res) => {

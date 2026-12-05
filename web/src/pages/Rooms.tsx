@@ -4,6 +4,7 @@ import type { RoomSummaryDTO } from "@crewbot/shared";
 import { api } from "../api.ts";
 import { AccountMenu } from "../components/AccountMenu.tsx";
 import { Button, ErrorText, Input, Logo } from "../components/ui.tsx";
+import { LegalLinks } from "./Legal.tsx";
 
 export function RoomsPage() {
   const [rooms, setRooms] = useState<RoomSummaryDTO[] | null>(null);
@@ -54,6 +55,9 @@ export function RoomsPage() {
         <Button type="submit" disabled={!name.trim()}>Create room</Button>
       </form>
       <ErrorText>{err}</ErrorText>
+      <footer className="mt-20 border-t border-line pt-4">
+        <LegalLinks />
+      </footer>
     </div>
   );
 }
