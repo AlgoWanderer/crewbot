@@ -137,6 +137,7 @@ export const EV = {
   replaced: "bot:replaced", // a newer session started waiting as this bot: this one should stop
   roomChanged: "room:changed", // members or bots changed: reload the crew panel
   removed: "room:removed", // you were removed from the room, or it was deleted
+  messagesRemoved: "room:messages-removed", // { roomId, ids }: drop these messages from view
 } as const;
 
 /** `@name` mentions in a message, lowercased and de-duplicated. Emails like a@b.com don't count. */

@@ -396,6 +396,23 @@ describe("rooms, invites and bots", () => {
     expect(second.connected).toBe(true);
   });
 
+  it("owners can delete human-only chat; bot work and messages to bots stay", async () => {
+    const { arnav, roomId } = await setupRoom();
+    const { token } = (await (await arnav.call("POST", `/rooms/${roomId}/bots`, { name: "helper" })).json()) as CreatedBotDTO;
+    for (const text of ["yo bro", "@someone lol", "@helper build it", "@all status?"]) {
+      await arnav.call("POST", `/rooms/${roomId}/messages`, { text });
+    }
+    const bot = await botSocket(token);
+    await new Promise((r) => bot.emit(EV.send, { text: "done" }, r));
+
+    const atul = await login("atul");
+    expect((await atul.call("DELETE", `/rooms/${roomId}/messages/human`)).status).toBe(404); // not a member
+    const res = await arnav.call("DELETE", `/rooms/${roomId}/messages/human`);
+    expect(((await res.json()) as { deleted: number }).deleted).toBe(2);
+    const left = (await (await arnav.call("GET", `/rooms/${roomId}/messages`)).json()) as MessageDTO[];
+    expect(left.map((m) => m.text)).toEqual(["@helper build it", "@all status?", "done"]);
+  });
+
   it("malformed JSON is a 400, not a server error", async () => {
     const { arnav } = await setupRoom();
     const res = await fetch(`${base}/api/rooms`, {

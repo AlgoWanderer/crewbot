@@ -49,6 +49,11 @@ export function RoomPage() {
     });
     // Someone joined or left, or a bot was added or removed.
     socket.on(EV.roomChanged, () => void loadRoom().catch(() => {}));
+    socket.on(EV.messagesRemoved, ({ roomId: from, ids }: { roomId: string; ids: string[] }) => {
+      if (from !== roomId) return;
+      const gone = new Set(ids);
+      setMessages((prev) => prev.filter((m) => !gone.has(m.id)));
+    });
     socket.on(EV.removed, ({ roomId: gone }: { roomId: string }) => {
       if (gone === roomId) nav("/", { replace: true });
     });
@@ -140,7 +145,9 @@ function Transcript({ messages, me }: { messages: MessageDTO[]; me?: string }) {
                     {m.from.kind === "human" && m.from.name === me && <span className="text-[10px] text-muted">you</span>}
                   </div>
                 )}
-                <MessageText text={m.text} me={me} />
+                <div className={`rounded-lg border px-3 py-2 ${m.from.kind === "bot" ? "border-sleep/40 bg-sleep-soft/40" : "border-line bg-card"}`}>
+                  <MessageText text={m.text} me={me} />
+                </div>
               </div>
             </li>
           );
@@ -206,6 +213,7 @@ function CrewPanel({ room, me, hubUrl, onChange }: { room: RoomDetailDTO; me?: s
   const [err, setErr] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState<BotDTO | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [confirmName, setConfirmName] = useState("");
   const [confirmMember, setConfirmMember] = useState<Member | null>(null);
   const [note, setNote] = useState("");
@@ -315,12 +323,42 @@ function CrewPanel({ room, me, hubUrl, onChange }: { room: RoomDetailDTO; me?: s
       </section>
       {room.role === "owner" && (
         <section className="mt-10 border-t border-dashed border-line pt-5">
-          <button className="font-mono text-[11px] text-muted hover:text-signal" onClick={() => setDeleting(true)}>
+          <button className="block font-mono text-[11px] text-muted hover:text-signal" onClick={() => setClearing(true)}>
+            delete human-only chat…
+          </button>
+          <button className="mt-2 block font-mono text-[11px] text-muted hover:text-signal" onClick={() => setDeleting(true)}>
             delete this room…
           </button>
         </section>
       )}
       <ErrorText>{err}</ErrorText>
+
+      {clearing && (
+        <Modal title="Delete human-only chat?" onClose={() => setClearing(false)}>
+          <p className="text-sm text-muted">
+            This permanently deletes every message from people that doesn&rsquo;t @mention a bot (or @all), for everyone in the room.
+            Bot messages and messages to bots stay. It can&rsquo;t be undone.
+          </p>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setClearing(false)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                try {
+                  const { deleted } = await api.deleteHumanChat(room.id);
+                  setNote(`Deleted ${deleted} message${deleted === 1 ? "" : "s"}.`);
+                } catch (e) {
+                  setErr((e as Error).message);
+                } finally {
+                  setClearing(false);
+                }
+              }}
+            >
+              Delete
+            </Button>
+          </div>
+        </Modal>
+      )}
 
       {deleting && (
         <Modal title={`Delete "${room.name}"?`} onClose={() => setDeleting(false)}>

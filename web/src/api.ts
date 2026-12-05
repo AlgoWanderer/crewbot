@@ -50,6 +50,7 @@ export const api = {
   room: (id: string) => call<RoomDetailDTO>("GET", `/rooms/${id}`),
   deleteRoom: (id: string) => call<{ ok: true }>("DELETE", `/rooms/${id}`),
   removeMember: (roomId: string, userId: string) => call<{ ok: true }>("DELETE", `/rooms/${roomId}/members/${userId}`),
+  deleteHumanChat: (roomId: string) => call<{ ok: true; deleted: number }>("DELETE", `/rooms/${roomId}/messages/human`),
   cancelInvites: (roomId: string) => call<{ ok: true; cancelled: number }>("DELETE", `/rooms/${roomId}/invites`),
   messages: (id: string) => call<MessageDTO[]>("GET", `/rooms/${id}/messages?limit=100`),
   send: (id: string, text: string) => call<MessageDTO>("POST", `/rooms/${id}/messages`, { text }),

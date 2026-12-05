@@ -54,5 +54,5 @@ Put the Client ID and a generated Client secret in `hub/.env`. No scopes are eve
 
 ## Tests
 ```bash
-npm test        # 55 tests: auth, sessions, CSRF, invites, bot tokens, routing, secret blocking, isolation
+npm test        # 57 tests: auth, sessions, CSRF, invites, bot tokens, routing, secret blocking, isolation
 ```

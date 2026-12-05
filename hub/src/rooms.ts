@@ -5,6 +5,7 @@ import type { Server } from "socket.io";
 import {
   CreateBotInput,
   CreateRoomInput,
+  EV,
   SendMessageInput,
   type BotDTO,
   type CreatedBotDTO,
@@ -265,6 +266,22 @@ export function roomsRouter(cfg: Config, io: Server) {
     await Bot.updateOne({ _id: bot._id }, { tokenHash: t.tokenHash, tokenExpiresAt: t.expiresAt });
     await disconnectBot(io, bot._id); // the old token stops working right now
     res.json({ token: t.token });
+  });
+
+  /**
+   * Owner only: permanently deletes human-only chat, i.e. messages from people that don't @mention a
+   * bot of this room (or @all). Bot messages and instructions to bots stay, so the bots' work history
+   * is untouched.
+   */
+  r.delete("/rooms/:roomId/messages/human", loadRoom, async (req, res) => {
+    if (req.role !== "owner") return void res.status(403).json({ error: "only the room owner can delete chat" });
+    const room = req.room!._id;
+    const botNames = (await Bot.find({ room }, { name: 1 }).lean()).map((b) => b.name);
+    const filter = { room, "from.kind": "human", mentions: { $nin: [...botNames, "all"] } };
+    const ids = (await Message.find(filter, { _id: 1 }).lean()).map((m) => m._id);
+    if (ids.length) await Message.deleteMany({ _id: { $in: ids } });
+    io.to(roomKey(room)).emit(EV.messagesRemoved, { roomId: room.toString(), ids: ids.map(String) });
+    res.json({ ok: true, deleted: ids.length });
   });
 
   /** Room owners create invite links. Only the code's hash is stored. */
